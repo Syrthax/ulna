@@ -22,7 +22,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 ## Requirements
 
 - macOS 26 (Tahoe) or later. Liquid Glass needs it.
-- Optional: Node.js 18 or newer on your `PATH` to run extensions. (Bundling Node into the app is planned.)
+- Nothing else is needed for extensions: release builds carry their own Node.js. (Building from source without a network falls back to a `node` on your `PATH`, 18 or newer.)
 - Optional: `git` for Source Control, and the GitHub CLI `gh` for sign-in, Open from GitHub, pull requests and issues.
 
 ## Install
@@ -53,7 +53,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 
 ## Limitations
 
-- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations, code lenses and editor-side hovers/completions from extensions are not drawn yet. Extensions that need Node 18+ need it installed (it is not bundled).
+- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations, code lenses and editor-side hovers/completions from extensions are not drawn yet.
 - Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
 - There is no step-through debugger yet (no breakpoints or variables), and no syntax highlighting beyond the built-in tokenizer.
 - Source Control has no diff view yet: clicking a changed file opens it.

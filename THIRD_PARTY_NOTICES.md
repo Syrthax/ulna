@@ -19,3 +19,7 @@ THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRI
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
 CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
+
+## Node.js (bundled in release builds)
+
+Release builds of Ulna include an unmodified Node.js binary from https://nodejs.org (MIT licence, Copyright Node.js contributors), used to run extensions. See https://github.com/nodejs/node/blob/main/LICENSE for the full licence text, which covers Node and its bundled dependencies.

@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "0.3.0"
+    MARKETING_VERSION: "0.3.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
@@ -56,6 +56,18 @@ targets:
             cd "$SRCROOT" && swiftlint lint --quiet
           else
             echo "warning: SwiftLint not installed (brew install swiftlint)"
+          fi
+    postBuildScripts:
+      - name: Bundle Node.js
+        basedOnDependencyAnalysis: false
+        script: |
+          # Release builds (or ULNA_BUNDLE_NODE=1) carry their own Node so extensions work with nothing installed.
+          if [ "$CONFIGURATION" = "Release" ] || [ "$ULNA_BUNDLE_NODE" = "1" ]; then
+            if NODE_BIN="$("$SRCROOT/scripts/fetch-node.sh")"; then
+              cp "$NODE_BIN" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/node"
+            else
+              echo "warning: could not bundle Node.js; the app will use a node found on PATH"
+            fi
           fi
   UlnaUITests:
     type: bundle.ui-testing
