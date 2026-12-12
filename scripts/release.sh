@@ -27,28 +27,43 @@ echo "==> Building Ulna $VERSION (signing: $IDENTITY)"
 
 rm -rf "$BUILD" "$DIST"
 mkdir -p "$DIST"
-SIGN_ARGS=(CODE_SIGN_IDENTITY="$IDENTITY")
+SIGN_ARGS=(CODE_SIGN_IDENTITY="$IDENTITY" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO)
 if [ "$IDENTITY" != "-" ]; then SIGN_ARGS+=(OTHER_CODE_SIGN_FLAGS="--timestamp"); fi
 xcodebuild -scheme Ulna -configuration Release -derivedDataPath "$BUILD" "${SIGN_ARGS[@]}" build | tail -n 5
 APP="$BUILD/Build/Products/Release/Ulna.app"
 test -d "$APP" || { echo "error: build failed" >&2; exit 1; }
 
-if [ "$IDENTITY" != "-" ]; then
-  echo "==> Re-signing nested code (hardened runtime + timestamp)"
-  SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
-  sign() { codesign --force --options runtime --timestamp --sign "$IDENTITY" "$@"; }
-  for item in "$SPARKLE"/XPCServices/*.xpc "$SPARKLE/Autoupdate" "$SPARKLE/Updater.app"; do
-    [ -e "$item" ] && sign "$item"
-  done
-  sign "$APP/Contents/Frameworks/Sparkle.framework"
-  # V8 needs the JIT entitlements; the entitlements file is the same one fetch-node.sh signs with.
-  sign --entitlements "$ROOT/scripts/node.entitlements" "$APP/Contents/Resources/node"
-  sign --preserve-metadata=entitlements "$APP"
+# Sparkle ships signed by its authors. The hardened runtime only loads a framework signed by the same team as the app
+# (or not at all), so every nested piece is re-signed with the app's own identity, ad-hoc builds included.
+echo "==> Re-signing nested code ($IDENTITY)"
+TIMESTAMP="--timestamp"
+[ "$IDENTITY" = "-" ] && TIMESTAMP="--timestamp=none"
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+sign() { codesign --force --options runtime $TIMESTAMP --sign "$IDENTITY" "$@"; }
+for item in "$SPARKLE"/XPCServices/*.xpc "$SPARKLE/Autoupdate" "$SPARKLE/Updater.app"; do
+  [ -e "$item" ] && sign "$item"
+done
+sign "$APP/Contents/Frameworks/Sparkle.framework"
+# V8 needs the JIT entitlements; the entitlements file is the same one fetch-node.sh signs with.
+sign --entitlements "$ROOT/scripts/node.entitlements" "$APP/Contents/Resources/node"
+if [ "$IDENTITY" = "-" ]; then
+  sign --preserve-metadata=identifier,flags --entitlements "$ROOT/scripts/app-adhoc.entitlements" "$APP"
+else
+  sign --preserve-metadata=identifier,entitlements,flags "$APP"
 fi
 
 echo "==> Verifying signature"
 codesign --verify --deep --strict --verbose=1 "$APP"
 "$APP/Contents/Resources/node" --version >/dev/null || { echo "error: bundled node does not run" >&2; exit 1; }
+
+echo "==> Launch check"
+"$APP/Contents/MacOS/Ulna" >"$BUILD/launch.log" 2>&1 &
+LAUNCHED=$!
+sleep 6
+if ! kill -0 "$LAUNCHED" 2>/dev/null; then
+  echo "error: the release build exits on launch:" >&2; tail -5 "$BUILD/launch.log" >&2; exit 1
+fi
+kill -9 "$LAUNCHED" 2>/dev/null || true
 
 notarize() {
   local file="$1"
@@ -68,12 +83,8 @@ ZIP="$DIST/Ulna-$VERSION-macOS.zip"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 
 echo "==> DMG"
-STAGE="$BUILD/dmg"
-mkdir -p "$STAGE"
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
 DMG="$DIST/Ulna-$VERSION.dmg"
-hdiutil create -volname "Ulna $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+"$ROOT/scripts/make-dmg.sh" "$APP" "$DMG" "$VERSION"
 if [ "$IDENTITY" != "-" ]; then codesign --force --timestamp --sign "$IDENTITY" "$DMG"; fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then notarize "$DMG"; xcrun stapler staple "$DMG"; fi
 
@@ -85,7 +96,14 @@ if [ -n "$TOOLS" ]; then
   cp "$ZIP" "$APPCAST_DIR/"
   KEY_ARGS=()
   [ -n "${SPARKLE_KEY_FILE:-}" ] && KEY_ARGS=(--ed-key-file "$SPARKLE_KEY_FILE")
-  "$TOOLS" "${KEY_ARGS[@]}" --download-url-prefix "$TAG_PREFIX/v$VERSION/" "$APPCAST_DIR" >/dev/null
+  "$TOOLS" ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} --download-url-prefix "$TAG_PREFIX/v$VERSION/" "$APPCAST_DIR" >/dev/null 2>&1 || true
+  # generate_appcast can fail to reach the keychain from a script, so sign the archive with sign_update and put the
+  # signature in the feed ourselves. Sparkle refuses an update whose signature is missing.
+  if ! grep -q "sparkle:edSignature" "$APPCAST_DIR/appcast.xml"; then
+    SIGNATURE="$("$(dirname "$TOOLS")/sign_update" ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} "$ZIP")"
+    case "$SIGNATURE" in *edSignature*) ;; *) echo "error: could not sign the update archive" >&2; exit 1 ;; esac
+    sed -i '' -E "s|length=\"[0-9]+\"|$SIGNATURE|" "$APPCAST_DIR/appcast.xml"
+  fi
   cp "$APPCAST_DIR/appcast.xml" "$DIST/appcast.xml"
 else
   echo "warning: Sparkle's generate_appcast not found; no appcast written" >&2
