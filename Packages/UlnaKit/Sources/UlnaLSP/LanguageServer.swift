@@ -70,6 +70,7 @@ public actor LanguageServer {
     private var documents: [URL: OpenDocument] = [:]
     private var generation = 0
     private var stopRequested = false
+    private var applyEditHandler: (@Sendable (WorkspaceEdit) async -> Bool)?
 
     public init(config: ServerConfig, root: URL, environment: [String: String]) {
         self.config = config
@@ -251,11 +252,173 @@ public actor LanguageServer {
         return Markup.markdown(from: result["contents"])
     }
 
-    public func definition(_ url: URL, at position: TextPosition) async -> [Location] {
-        guard let result = await request("textDocument/definition", [
-            "textDocument": ["uri": .string(url.absoluteString)], "position": position.json,
-        ], timeout: .seconds(10)) else { return [] }
+    /// Whether the server declared a capability (`true`, or an options object). Unknown or `false` means no.
+    public func supports(_ provider: String) -> Bool {
+        guard let value = capabilities[provider] else { return false }
+        if let flag = value.bool { return flag }
+        return !value.isNull
+    }
+
+    public var signatureTriggerCharacters: Set<String> {
+        let provider = capabilities["signatureHelpProvider"]
+        let triggers = provider?["triggerCharacters"]?.array?.compactMap(\.string) ?? []
+        let retriggers = provider?["retriggerCharacters"]?.array?.compactMap(\.string) ?? []
+        return Set(triggers + retriggers)
+    }
+
+    /// Set by the app: applies a server-initiated edit (`workspace/applyEdit`, sent by commands such as code actions).
+    public func setApplyEditHandler(_ handler: (@Sendable (WorkspaceEdit) async -> Bool)?) {
+        applyEditHandler = handler
+    }
+
+    private func textDocument(_ url: URL) -> JSONValue { ["uri": .string(url.absoluteString)] }
+
+    private func locations(_ method: String, _ url: URL, _ position: TextPosition, extra: [String: JSONValue] = [:],
+                           timeout: Duration = .seconds(10)) async -> [Location] {
+        var params: [String: JSONValue] = ["textDocument": textDocument(url), "position": position.json]
+        params.merge(extra) { _, new in new }
+        guard let result = await request(method, .object(params), timeout: timeout) else { return [] }
         return Location.list(from: result)
+    }
+
+    public func definition(_ url: URL, at position: TextPosition) async -> [Location] {
+        await locations("textDocument/definition", url, position)
+    }
+
+    public func declaration(_ url: URL, at position: TextPosition) async -> [Location] {
+        guard supports("declarationProvider") else { return [] }
+        return await locations("textDocument/declaration", url, position)
+    }
+
+    public func typeDefinition(_ url: URL, at position: TextPosition) async -> [Location] {
+        guard supports("typeDefinitionProvider") else { return [] }
+        return await locations("textDocument/typeDefinition", url, position)
+    }
+
+    public func implementation(_ url: URL, at position: TextPosition) async -> [Location] {
+        guard supports("implementationProvider") else { return [] }
+        return await locations("textDocument/implementation", url, position)
+    }
+
+    public func references(_ url: URL, at position: TextPosition, includeDeclaration: Bool = true) async -> [Location] {
+        guard supports("referencesProvider") else { return [] }
+        return await locations(
+            "textDocument/references", url, position,
+            extra: ["context": ["includeDeclaration": .bool(includeDeclaration)]], timeout: .seconds(30)
+        )
+    }
+
+    // MARK: Rename
+
+    /// The range and name the server would rename, or nil when the position isn't renameable.
+    /// Servers without `prepareRename` answer with the default behaviour (the app picks the word).
+    public func prepareRename(_ url: URL, at position: TextPosition) async -> RenameTarget? {
+        guard supports("renameProvider") else { return nil }
+        guard capabilities["renameProvider"]?["prepareProvider"]?.bool == true else {
+            return RenameTarget(json: ["defaultBehavior": true])
+        }
+        guard let result = await request("textDocument/prepareRename", [
+            "textDocument": textDocument(url), "position": position.json,
+        ], timeout: .seconds(10)) else { return nil }
+        return RenameTarget(json: result)
+    }
+
+    public func rename(_ url: URL, at position: TextPosition, to newName: String) async -> WorkspaceEdit? {
+        guard let result = await request("textDocument/rename", [
+            "textDocument": textDocument(url), "position": position.json, "newName": .string(newName),
+        ], timeout: .seconds(60)) else { return nil }
+        return WorkspaceEdit(json: result)
+    }
+
+    // MARK: Signature help
+
+    public func signatureHelp(_ url: URL, at position: TextPosition, triggerCharacter: String?, isRetrigger: Bool) async
+        -> SignatureHelp? {
+        guard supports("signatureHelpProvider") else { return nil }
+        var context: [String: JSONValue] = ["isRetrigger": .bool(isRetrigger)]
+        if let triggerCharacter {
+            context["triggerKind"] = 2
+            context["triggerCharacter"] = .string(triggerCharacter)
+        } else {
+            context["triggerKind"] = 1
+        }
+        guard let result = await request("textDocument/signatureHelp", [
+            "textDocument": textDocument(url), "position": position.json, "context": .object(context),
+        ], timeout: .seconds(5)) else { return nil }
+        return SignatureHelp(json: result)
+    }
+
+    // MARK: Code actions
+
+    public func codeActions(_ url: URL, range: TextSpan, diagnostics: [Diagnostic]) async -> [CodeAction] {
+        guard supports("codeActionProvider") else { return [] }
+        guard let result = await request("textDocument/codeAction", [
+            "textDocument": textDocument(url), "range": range.json,
+            "context": ["diagnostics": .array(diagnostics.map(\.json))],
+        ], timeout: .seconds(10)) else { return [] }
+        return CodeAction.list(from: result)
+    }
+
+    /// Fills in the edit of an action the server left lazy (`resolveProvider`).
+    public func resolve(_ action: CodeAction) async -> CodeAction {
+        guard action.edit == nil, capabilities["codeActionProvider"]?["resolveProvider"]?.bool == true,
+              let result = await request("codeAction/resolve", action.raw, timeout: .seconds(10)),
+              let resolved = CodeAction(json: result, index: action.id) else { return action }
+        return resolved
+    }
+
+    /// Runs a server command (`workspace/executeCommand`). Any edits it makes arrive as `workspace/applyEdit`.
+    @discardableResult
+    public func execute(_ command: CodeAction.ServerCommand) async -> Bool {
+        await request("workspace/executeCommand", [
+            "command": .string(command.command), "arguments": .array(command.arguments),
+        ], timeout: .seconds(60)) != nil
+    }
+
+    // MARK: Formatting
+
+    public func formatting(_ url: URL, tabSize: Int, insertSpaces: Bool) async -> [TextEdit]? {
+        guard supports("documentFormattingProvider") else { return nil }
+        guard let result = await request("textDocument/formatting", [
+            "textDocument": textDocument(url),
+            "options": ["tabSize": .int(tabSize), "insertSpaces": .bool(insertSpaces)],
+        ], timeout: .seconds(30)) else { return nil }
+        return result.array?.compactMap { TextEdit(json: $0) } ?? []
+    }
+
+    public func rangeFormatting(_ url: URL, range: TextSpan, tabSize: Int, insertSpaces: Bool) async -> [TextEdit]? {
+        guard supports("documentRangeFormattingProvider") else { return nil }
+        guard let result = await request("textDocument/rangeFormatting", [
+            "textDocument": textDocument(url), "range": range.json,
+            "options": ["tabSize": .int(tabSize), "insertSpaces": .bool(insertSpaces)],
+        ], timeout: .seconds(30)) else { return nil }
+        return result.array?.compactMap { TextEdit(json: $0) } ?? []
+    }
+
+    // MARK: Symbols
+
+    public func documentSymbols(_ url: URL) async -> [SymbolItem] {
+        guard supports("documentSymbolProvider") else { return [] }
+        guard let result = await request("textDocument/documentSymbol", ["textDocument": textDocument(url)],
+                                         timeout: .seconds(10)) else { return [] }
+        return SymbolParser.documentSymbols(from: result, in: url)
+    }
+
+    public func workspaceSymbols(matching query: String) async -> [SymbolItem] {
+        guard supports("workspaceSymbolProvider") else { return [] }
+        guard let result = await request("workspace/symbol", ["query": .string(query)], timeout: .seconds(10))
+        else { return [] }
+        return SymbolParser.workspaceSymbols(from: result)
+    }
+
+    // MARK: Files
+
+    /// `workspace/didChangeWatchedFiles`. `type`: 1 created, 2 changed, 3 deleted.
+    public func filesChanged(_ changes: [(url: URL, type: Int)]) async {
+        guard state == .running, !changes.isEmpty else { return }
+        await connection?.notify("workspace/didChangeWatchedFiles", params: [
+            "changes": .array(changes.map { ["uri": .string($0.url.absoluteString), "type": .int($0.type)] }),
+        ])
     }
 
     private func request(_ method: String, _ params: JSONValue, timeout: Duration) async -> JSONValue? {
@@ -292,7 +455,7 @@ public actor LanguageServer {
         }
     }
 
-    private func handleRequest(_ method: String, _ params: JSONValue?) -> Result<JSONValue, RPCError> {
+    private func handleRequest(_ method: String, _ params: JSONValue?) async -> Result<JSONValue, RPCError> {
         switch method {
         case "workspace/configuration":
             let count = params?["items"]?.array?.count ?? 0
@@ -304,7 +467,11 @@ public actor LanguageServer {
         case "workspace/workspaceFolders":
             return .success([["uri": .string(root.absoluteString), "name": .string(root.lastPathComponent)]])
         case "workspace/applyEdit":
-            return .success(["applied": false, "failureReason": "Not supported yet"])
+            guard let handler = applyEditHandler, let edit = WorkspaceEdit(json: params?["edit"]) else {
+                return .success(["applied": false, "failureReason": "No editor available"])
+            }
+            let applied = await handler(edit)
+            return .success(applied ? ["applied": true] : ["applied": false, "failureReason": "The edit couldn’t be applied"])
         default:
             return .failure(.methodNotFound(method))
         }
@@ -320,7 +487,13 @@ public actor LanguageServer {
             "workspaceFolders": [["uri": .string(root.absoluteString), "name": .string(root.lastPathComponent)]],
             "capabilities": [
                 "general": ["positionEncodings": ["utf-16"]],
-                "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": false],
+                "workspace": [
+                    "configuration": true, "workspaceFolders": true, "applyEdit": true,
+                    "workspaceEdit": ["documentChanges": true],
+                    "symbol": ["symbolKind": ["valueSet": .array((1...26).map { JSONValue.int($0) })]],
+                    "executeCommand": ["dynamicRegistration": false],
+                    "didChangeWatchedFiles": ["dynamicRegistration": false],
+                ],
                 "window": ["workDoneProgress": false, "showMessage": [:]],
                 "textDocument": [
                     "synchronization": ["didSave": true, "dynamicRegistration": false],
@@ -339,6 +512,35 @@ public actor LanguageServer {
                     ],
                     "hover": ["contentFormat": ["markdown", "plaintext"]],
                     "definition": ["linkSupport": true],
+                    "declaration": ["linkSupport": true],
+                    "typeDefinition": ["linkSupport": true],
+                    "implementation": ["linkSupport": true],
+                    "references": [:],
+                    "rename": ["prepareSupport": true],
+                    "signatureHelp": [
+                        "contextSupport": true,
+                        "signatureInformation": [
+                            "documentationFormat": ["markdown", "plaintext"],
+                            "parameterInformation": ["labelOffsetSupport": true],
+                            "activeParameterSupport": true,
+                        ],
+                    ],
+                    "codeAction": [
+                        "isPreferredSupport": true,
+                        "disabledSupport": true,
+                        "resolveSupport": ["properties": ["edit"]],
+                        "codeActionLiteralSupport": [
+                            "codeActionKind": ["valueSet": ["", "quickfix", "refactor", "refactor.extract",
+                                                              "refactor.inline", "refactor.rewrite", "source",
+                                                              "source.organizeImports", "source.fixAll"]],
+                        ],
+                    ],
+                    "formatting": [:],
+                    "rangeFormatting": [:],
+                    "documentSymbol": [
+                        "hierarchicalDocumentSymbolSupport": true,
+                        "symbolKind": ["valueSet": .array((1...26).map { JSONValue.int($0) })],
+                    ],
                     "publishDiagnostics": ["versionSupport": true],
                 ],
             ],

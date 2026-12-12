@@ -18,6 +18,8 @@ final class EditorController: NSObject, NSTextViewDelegate {
     var onSelectionChange: ((TextPosition) -> Void)?
 
     private(set) lazy var completion = CompletionController(editor: self)
+    /// Hover information and signature help.
+    private(set) lazy var intelligence = EditorIntelligence(editor: self)
     private(set) var highlighter: SyntaxHighlighter?
     private var cachedIndex: LineIndex?
     /// Whether the change being reported was announced through `shouldChangeTextIn`.
@@ -53,6 +55,11 @@ final class EditorController: NSObject, NSTextViewDelegate {
         ruler.controller = self
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         textView.completion = completion
+        textView.intelligence = intelligence
+        textView.onCommand = { [weak self] command, offset in
+            guard let self, let document = self.document else { return }
+            document.onCommand?(document, command, offset.map { self.lineIndex.position(at: $0) })
+        }
         overlay.controller = self
         overlay.frame = textView.bounds
         overlay.autoresizingMask = [.width, .height]
@@ -128,6 +135,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
             MainActor.assumeIsolated {
                 self?.ruler.needsDisplay = true
                 self?.highlighter?.highlightVisible()
+                self?.intelligence.scrolled()
             }
         }
     }
@@ -175,6 +183,9 @@ final class EditorController: NSObject, NSTextViewDelegate {
     @discardableResult
     func applyEdits(_ edits: [(range: NSRange, text: String)]) -> Bool {
         let prepared = edits.map { (range: lineIndex.clamp($0.range), text: $0.text) }.sorted { $0.range.location > $1.range.location }
+        // One undo step for the whole batch (a rename touching twenty places is undone with a single ⌘Z).
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping() }
         for edit in prepared {
             guard textView.shouldChangeText(in: edit.range, replacementString: edit.text) else { return false }
             textView.textStorage?.replaceCharacters(in: edit.range, with: edit.text)
@@ -214,6 +225,45 @@ final class EditorController: NSObject, NSTextViewDelegate {
         textView.window?.makeFirstResponder(textView)
     }
 
+    // MARK: - Language helpers
+
+    var languageService: LanguageService? { document?.languageProvider?() }
+
+    /// The identifier (letters, digits, `_`, `$`) containing or just before `offset`; length 0 if there is none.
+    func wordRange(at offset: Int) -> NSRange {
+        Self.identifierRange(in: textView.string as NSString, at: offset)
+    }
+
+    nonisolated static func identifierRange(in text: NSString, at offset: Int) -> NSRange {
+        let length = text.length
+        guard length > 0 else { return NSRange(location: 0, length: 0) }
+        var start = min(max(offset, 0), length)
+        // On the boundary after a word, the word still counts (caret at `foo|`).
+        if start == length || !isIdentifier(text.character(at: start)) {
+            guard start > 0, isIdentifier(text.character(at: start - 1)) else { return NSRange(location: start, length: 0) }
+            start -= 1
+        }
+        var end = start + 1
+        while start > 0, isIdentifier(text.character(at: start - 1)) { start -= 1 }
+        while end < length, isIdentifier(text.character(at: end)) { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    nonisolated static func isIdentifier(_ unit: unichar) -> Bool {
+        if unit == 0x5F || unit == 0x24 { return true } // _ $
+        guard let scalar = Unicode.Scalar(unit) else { return false }
+        return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    /// A character range's rectangle in the editor container's coordinates (where popups live).
+    func rectInContainer(forCharacterRange range: NSRange) -> (container: NSView, rect: NSRect)? {
+        guard let container = scrollView.superview, let window = textView.window else { return nil }
+        var actual = NSRange()
+        let screenRect = textView.firstRect(forCharacterRange: range, actualRange: &actual)
+        guard screenRect != .zero else { return nil }
+        return (container, container.convert(window.convertFromScreen(screenRect), from: nil))
+    }
+
     // MARK: - NSTextViewDelegate
 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
@@ -238,6 +288,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         ruler.needsDisplay = true
         overlay.needsDisplay = true
+        intelligence.hideHover()
         onTextChange?()
         if !textView.isTyping && !textView.applyingCompletion { completion.textDidChange() }
     }
@@ -282,10 +333,13 @@ final class EditorController: NSObject, NSTextViewDelegate {
         ruler.needsDisplay = true
         onSelectionChange?(position)
         if !textView.isTyping { completion.selectionDidChange() }
+        intelligence.selectionDidChange()
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        completion.handle(commandSelector)
+        if completion.handle(commandSelector) { return true }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)), intelligence.escape() { return true }
+        return false
     }
 
     isolated deinit {

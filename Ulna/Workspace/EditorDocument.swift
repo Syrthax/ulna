@@ -20,6 +20,8 @@ final class EditorDocument: Identifiable {
 
     /// Called after the text changes (typing or reload). The workspace forwards it to language servers.
     @ObservationIgnored var onEdit: ((EditorDocument) -> Void)?
+    /// Language commands from the editor itself (⌘-click, the context menu), at a position if the editor has one.
+    @ObservationIgnored var onCommand: ((EditorDocument, EditorCommand, TextPosition?) -> Void)?
     /// Gives the editor access to the workspace's language servers.
     @ObservationIgnored var languageProvider: (() -> LanguageService?)?
     @ObservationIgnored private var initialText: String?

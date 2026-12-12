@@ -501,16 +501,18 @@ final class ExtensionHostModel {
         return applyEdits(url, edits)
     }
 
-    func format(_ document: EditorDocument) async {
-        guard let client else { return }
+    /// Asks formatter extensions. True when one returned edits.
+    @discardableResult
+    func format(_ document: EditorDocument) async -> Bool {
+        guard let client else { return false }
         let reply = await client.call("languages/provideFormatting", ["uri": .string(uri(document))], timeout: .seconds(30))
         let edits: [(range: TextSpan, text: String)] = (reply?["edits"]?.array ?? []).compactMap { raw in
             guard let sl = raw["range"]?["start"]?["line"]?.int, let sc = raw["range"]?["start"]?["character"]?.int,
                   let el = raw["range"]?["end"]?["line"]?.int, let ec = raw["range"]?["end"]?["character"]?.int else { return nil }
             return (TextSpan(start: TextPosition(line: sl, character: sc), end: TextPosition(line: el, character: ec)), raw["text"]?.string ?? "")
         }
-        if edits.isEmpty { return }
-        _ = applyEdits?(document.url, edits)
+        if edits.isEmpty { return false }
+        return applyEdits?(document.url, edits) ?? false
     }
 
     // MARK: - Dialogs

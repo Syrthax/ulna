@@ -14,6 +14,8 @@ enum Preferences {
         static let autoClosePairs = "editor.autoClosePairs"
         static let suggestOnType = "editor.suggestOnType"
         static let lineNumbers = "editor.lineNumbers"
+        static let formatOnSave = "editor.formatOnSave"
+        static let hoverInfo = "editor.hoverInfo"
         static let terminalFontSize = "terminal.fontSize"
         static let optionAsMeta = "terminal.optionAsMeta"
         static let clearBeforeRun = "run.clearTerminal"
@@ -42,6 +44,8 @@ enum Preferences {
         Key.autoClosePairs: true,
         Key.suggestOnType: true,
         Key.lineNumbers: true,
+        Key.formatOnSave: false,
+        Key.hoverInfo: true,
         Key.terminalFontSize: 12.0,
         Key.optionAsMeta: false,
         Key.clearBeforeRun: false,
@@ -65,6 +69,8 @@ enum Preferences {
     static var autoClosePairs: Bool { store.bool(forKey: Key.autoClosePairs) }
     static var suggestOnType: Bool { store.bool(forKey: Key.suggestOnType) }
     static var lineNumbers: Bool { store.bool(forKey: Key.lineNumbers) }
+    static var formatOnSave: Bool { store.bool(forKey: Key.formatOnSave) }
+    static var hoverInfo: Bool { store.bool(forKey: Key.hoverInfo) }
     static var terminalFontSize: Double { clamp(store.double(forKey: Key.terminalFontSize), fontSizes, fallback: 12) }
     static var optionAsMeta: Bool { store.bool(forKey: Key.optionAsMeta) }
     static var clearBeforeRun: Bool { store.bool(forKey: Key.clearBeforeRun) }

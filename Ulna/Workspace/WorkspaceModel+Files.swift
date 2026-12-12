@@ -71,10 +71,12 @@ extension WorkspaceModel {
                 guard !trimmed.isEmpty else { treeEdit = nil; return true }
                 if isFolder ?? !FileOperations.looksLikeFile(trimmed) {
                     let folder = try FileOperations.createFolder(named: trimmed, in: parent)
+                    language?.filesChanged([folder], type: 1)
                     treeEdit = nil
                     treeSelection = folder
                 } else {
                     let file = try FileOperations.createFile(named: trimmed, in: parent)
+                    language?.filesChanged([file], type: 1)
                     treeEdit = nil
                     open(file)
                     treeSelection = file
@@ -84,6 +86,8 @@ extension WorkspaceModel {
                 treeEdit = nil
                 if renamed != url {
                     Haptics.confirm()
+                    language?.filesChanged([url], type: 3)
+                    language?.filesChanged([renamed], type: 1)
                     moveOpenDocuments(from: url, to: renamed)
                     if treeSelection.map({ FileOperations.isSameOrDescendant($0, of: url) }) ?? false {
                         treeSelection = FileOperations.rebase(treeSelection ?? renamed, from: url, to: renamed)
@@ -111,6 +115,8 @@ extension WorkspaceModel {
             do {
                 guard let target = try FileOperations.transfer(source, into: folder, copy: !inside) else { continue }
                 changed = true
+                if inside { language?.filesChanged([source], type: 3) }
+                language?.filesChanged([target], type: 1)
                 if inside {
                     moveOpenDocuments(from: source, to: target)
                     if treeSelection.map({ FileOperations.isSameOrDescendant($0, of: source) }) ?? false {
@@ -150,6 +156,7 @@ extension WorkspaceModel {
             refreshTree()
             return
         }
+        language?.filesChanged([url], type: 3)
         for document in documents where FileOperations.isSameOrDescendant(document.url, of: url) {
             close(document)
         }

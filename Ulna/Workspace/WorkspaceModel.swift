@@ -42,6 +42,13 @@ final class WorkspaceModel {
     var fileFilter = ""
     /// Bumped to pull keyboard focus into the sidebar search field.
     private(set) var fileSearchFocusToken = 0
+    /// A list the palette is showing for the user to choose from (references, code actions…).
+    var picker: PalettePicker?
+    /// A rename waiting for its new name.
+    var renameRequest: RenameRequest?
+    /// Where Back and Forward go.
+    var navigationBack: [NavigationPoint] = []
+    var navigationForward: [NavigationPoint] = []
 
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: FileSystemWatcher?
@@ -97,6 +104,7 @@ final class WorkspaceModel {
         rootURL = url
         language?.shutdown()
         language = LanguageService(root: url)
+        language?.applyEdit = { [weak self] edit in self?.apply(edit) ?? false }
         for document in documents { language?.didOpen(document) }
         treeGeneration += 1
         treeSelection = nil
@@ -175,6 +183,9 @@ final class WorkspaceModel {
                 self?.extensionHost.didChange(document)
             }
             document.languageProvider = { [weak self] in self?.language }
+            document.onCommand = { [weak self] document, command, position in
+                self?.perform(command, in: document, at: position)
+            }
             language?.didOpen(document)
             extensionHost.didOpen(document)
             if let activeIndex = documents.firstIndex(where: { $0.id == activeDocumentID }) {
@@ -237,6 +248,7 @@ final class WorkspaceModel {
         do {
             try document.save()
             language?.didSave(document)
+            language?.filesChanged([document.url], type: 2)
             extensionHost.didSave(document)
             return true
         } catch {
@@ -246,7 +258,16 @@ final class WorkspaceModel {
     }
 
     func saveActive() {
-        if let activeDocument { save(activeDocument) }
+        guard let document = activeDocument else { return }
+        guard Preferences.formatOnSave, document.language != .plaintext else {
+            save(document)
+            return
+        }
+        // Format first (language server, else a formatter extension); a broken formatter must never block saving.
+        Task {
+            _ = await formatDocument(document)
+            save(document)
+        }
     }
 
     @discardableResult
@@ -286,6 +307,14 @@ enum PaletteMode: Equatable {
     case files
     case commands
     case goToLine
+    /// Symbols of the active file (`@`).
+    case symbols
+    /// Symbols across the workspace (`#`).
+    case workspaceSymbols
+    /// A prepared list: references, code actions, several definitions.
+    case picker
+    /// The new name for a rename.
+    case rename
 }
 
 struct Notice: Identifiable {

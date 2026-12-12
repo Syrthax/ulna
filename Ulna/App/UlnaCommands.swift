@@ -47,6 +47,22 @@ struct UlnaCommands: Commands {
                 .disabled(workspace?.rootURL == nil)
         }
 
+        CommandMenu("Code") {
+            Button("Rename Symbol…") { workspace?.renameSymbol() }
+                .keyboardShortcut(Self.functionKey(2), modifiers: [])
+                .disabled(workspace?.activeDocument == nil)
+            Button("Quick Fix…") { workspace?.showCodeActions() }
+                .keyboardShortcut(.return, modifiers: .option)
+                .disabled(workspace?.activeDocument == nil)
+            Button("Format Document") { workspace?.formatDocument() }
+                .keyboardShortcut("f", modifiers: [.shift, .option])
+                .disabled(workspace?.activeDocument == nil)
+            Divider()
+            Button("Show Signature Help") { workspace?.showSignatureHelp() }
+                .keyboardShortcut(" ", modifiers: [.control, .shift])
+                .disabled(workspace?.activeDocument == nil)
+        }
+
         CommandGroup(replacing: .saveItem) {
             Button("Close Editor") {
                 if let document = workspace?.activeDocument {
@@ -126,10 +142,42 @@ struct UlnaCommands: Commands {
                 .keyboardShortcut("g", modifiers: .control)
                 .disabled(workspace?.activeDocument == nil)
             Divider()
+            Button("Go to Definition") { workspace?.goToDefinition() }
+                .keyboardShortcut(Self.functionKey(12), modifiers: [])
+                .disabled(workspace?.activeDocument == nil)
+            Button("Go to Type Definition") { workspace?.goToTypeDefinition() }
+                .disabled(workspace?.activeDocument == nil)
+            Button("Go to Implementations") { workspace?.goToImplementation() }
+                .keyboardShortcut(Self.functionKey(12), modifiers: .command)
+                .disabled(workspace?.activeDocument == nil)
+            Button("Find All References") { workspace?.findReferences() }
+                .keyboardShortcut(Self.functionKey(12), modifiers: .shift)
+                .disabled(workspace?.activeDocument == nil)
+            Divider()
+            Button("Go to Symbol in Editor…") { workspace?.goToSymbolInEditor() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(workspace?.activeDocument == nil)
+            Button("Go to Symbol in Workspace…") { workspace?.goToSymbolInWorkspace() }
+                .keyboardShortcut("t")
+                .disabled(workspace?.rootURL == nil)
+            Divider()
+            Button("Back") { workspace?.goBack() }
+                .keyboardShortcut("-", modifiers: .control)
+                .disabled(workspace?.navigationBack.isEmpty != false)
+            Button("Forward") { workspace?.goForward() }
+                .keyboardShortcut("-", modifiers: [.control, .shift])
+                .disabled(workspace?.navigationForward.isEmpty != false)
+            Divider()
             Button("Next Editor") { workspace?.selectAdjacentTab(1) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Editor") { workspace?.selectAdjacentTab(-1) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
         }
+    }
+
+    /// F1…F12 as a menu key equivalent.
+    private static func functionKey(_ number: Int) -> KeyEquivalent {
+        let base = Int(NSF1FunctionKey) + number - 1
+        return KeyEquivalent(Character(UnicodeScalar(UInt32(base)) ?? " "))
     }
 }

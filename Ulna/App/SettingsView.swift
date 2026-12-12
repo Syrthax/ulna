@@ -94,6 +94,8 @@ private struct EditorSettings: View {
     @AppStorage(Key.tabSize) private var tabSize = 4
     @AppStorage(Key.insertSpaces) private var insertSpaces = true
     @AppStorage(Key.autoClosePairs) private var autoClosePairs = true
+    @AppStorage(Key.formatOnSave) private var formatOnSave = false
+    @AppStorage(Key.hoverInfo) private var hoverInfo = true
     @AppStorage(Key.suggestOnType) private var suggestOnType = true
     @AppStorage(Key.lineNumbers) private var lineNumbers = true
     @State private var families: [String] = []
@@ -129,9 +131,14 @@ private struct EditorSettings: View {
                     .help("When off, press ⌃Space to show suggestions.")
                 Toggle("Show line numbers", isOn: $lineNumbers)
             }
+            Section("Language") {
+                Toggle("Show documentation and problems on hover", isOn: $hoverInfo)
+                Toggle("Format files when saving", isOn: $formatOnSave)
+                    .help("Uses the language server’s formatter, or a formatter extension. Never blocks saving.")
+            }
         }
         .formStyle(.grouped)
-        .frame(height: 560)
+        .frame(height: 640)
         .task { families = Preferences.monospacedFamilies() }
     }
 }

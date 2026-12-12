@@ -16,6 +16,7 @@ enum PaletteCommands {
             PaletteCommand(id: "file.openFolder", title: "File: Open Folder…", symbol: "folder", shortcut: "⌘O"),
             PaletteCommand(id: "file.quickOpen", title: "Go to File…", symbol: "magnifyingglass", shortcut: "⌘P"),
             PaletteCommand(id: "go.line", title: "Go to Line…", symbol: "arrow.right.to.line", shortcut: "⌃G"),
+            PaletteCommand(id: "lang.workspaceSymbols", title: "Go to Symbol in Workspace…", symbol: "number", shortcut: "⌘T"),
             PaletteCommand(id: "view.toggleSidebar", title: "View: Toggle Sidebar", symbol: "sidebar.left", shortcut: "⌃⌘S"),
             PaletteCommand(id: "workspace.refresh", title: "File: Refresh Explorer", symbol: "arrow.clockwise", shortcut: ""),
             PaletteCommand(id: "view.explorer", title: "View: Show Explorer", symbol: "doc.on.doc", shortcut: "⇧⌘E"),
@@ -23,7 +24,7 @@ enum PaletteCommands {
             PaletteCommand(id: "view.debug", title: "Debug: Show Run and Debug", symbol: "ladybug", shortcut: "⇧⌘D"),
             PaletteCommand(id: "ext.restartHost", title: "Extensions: Restart Extension Host", symbol: "arrow.clockwise", shortcut: ""),
             PaletteCommand(id: "github.open", title: "GitHub: Open Repository from GitHub…", symbol: "arrow.down.circle", shortcut: ""),
-            PaletteCommand(id: "ext.format", title: "Format Document (Extension Formatter)", symbol: "text.alignleft", shortcut: ""),
+            PaletteCommand(id: "ext.format", title: "Format Document (Extension Formatter Only)", symbol: "text.alignleft", shortcut: ""),
             PaletteCommand(id: "ext.showLog", title: "Extensions: Show Extension Host Output", symbol: "text.alignleft", shortcut: ""),
             PaletteCommand(id: "git.show", title: "Git: Show Source Control", symbol: "arrow.triangle.branch", shortcut: "⌃⇧G"),
             PaletteCommand(id: "git.fetch", title: "Git: Fetch", symbol: "arrow.triangle.2.circlepath", shortcut: ""),
@@ -58,6 +59,17 @@ enum PaletteCommands {
                 PaletteCommand(id: "file.revert", title: "File: Revert File", symbol: "arrow.uturn.backward", shortcut: ""),
                 PaletteCommand(id: "file.reveal", title: "File: Reveal in Finder", symbol: "finder", shortcut: ""),
                 PaletteCommand(id: "editor.find", title: "Find in File", symbol: "text.magnifyingglass", shortcut: "⌘F"),
+                PaletteCommand(id: "lang.definition", title: "Go to Definition", symbol: "arrow.turn.down.right", shortcut: "F12"),
+                PaletteCommand(id: "lang.typeDefinition", title: "Go to Type Definition", symbol: "t.square", shortcut: ""),
+                PaletteCommand(id: "lang.implementation", title: "Go to Implementations", symbol: "square.on.square", shortcut: "⌘F12"),
+                PaletteCommand(id: "lang.references", title: "Find All References", symbol: "list.bullet.indent", shortcut: "⇧F12"),
+                PaletteCommand(id: "lang.rename", title: "Rename Symbol", symbol: "pencil", shortcut: "F2"),
+                PaletteCommand(id: "lang.format", title: "Format Document", symbol: "text.alignleft", shortcut: "⇧⌥F"),
+                PaletteCommand(id: "lang.codeActions", title: "Quick Fix…", symbol: "lightbulb", shortcut: "⌥⏎"),
+                PaletteCommand(id: "lang.signature", title: "Show Signature Help", symbol: "curlybraces", shortcut: "⌃⇧Space"),
+                PaletteCommand(id: "lang.symbols", title: "Go to Symbol in Editor…", symbol: "number", shortcut: "⇧⌘O"),
+                PaletteCommand(id: "lang.back", title: "Go Back", symbol: "chevron.left", shortcut: "⌃-"),
+                PaletteCommand(id: "lang.forward", title: "Go Forward", symbol: "chevron.right", shortcut: "⌃⇧-"),
                 PaletteCommand(id: "editor.togglePreview", title: "Toggle Code / Preview (Markdown, SVG)", symbol: "eye", shortcut: "⇧⌘V"),
                 PaletteCommand(id: "sidebar.search", title: "Search Files in Sidebar", symbol: "magnifyingglass", shortcut: "⇧⌘F"),
                 PaletteCommand(id: "terminal.runSelection", title: "Terminal: Run Selected Text in Active Terminal",
@@ -87,6 +99,18 @@ enum PaletteCommands {
         case "ext.restartHost": workspace.extensionHost.restart()
         case "github.open": workspace.showRepositories = true
         case "ext.format": if let document = workspace.activeDocument { Task { await workspace.extensionHost.format(document) } }
+        case "lang.definition": workspace.goToDefinition()
+        case "lang.typeDefinition": workspace.goToTypeDefinition()
+        case "lang.implementation": workspace.goToImplementation()
+        case "lang.references": workspace.findReferences()
+        case "lang.rename": workspace.renameSymbol()
+        case "lang.format": workspace.formatDocument()
+        case "lang.codeActions": workspace.showCodeActions()
+        case "lang.signature": workspace.showSignatureHelp()
+        case "lang.symbols": workspace.goToSymbolInEditor()
+        case "lang.workspaceSymbols": workspace.goToSymbolInWorkspace()
+        case "lang.back": workspace.goBack()
+        case "lang.forward": workspace.goForward()
         case "ext.showLog": if let file = workspace.extensionHost.exportLog() { workspace.open(file) }
         case "git.show": workspace.sidebarMode = .git
         case "git.fetch": workspace.git.fetch()
