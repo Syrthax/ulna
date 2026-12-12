@@ -58,9 +58,32 @@ final class EditorIntelligence {
 
     // MARK: - Hover
 
+    /// What the pointer is over for hover purposes: an identifier, or — so every red underline answers — any
+    /// character covered by a problem (punctuation, whitespace, an empty range drawn as one character).
+    private func hoverTarget(at point: NSPoint) -> (offset: Int, range: NSRange)? {
+        if let hit = identifier(at: point) { return hit }
+        guard let editor, !editor.overlay.diagnostics.isEmpty else { return nil }
+        let textView = editor.textView
+        let text = textView.string as NSString
+        guard text.length > 0 else { return nil }
+        let nearest = textView.characterIndexForInsertion(at: point)
+        for candidate in [nearest, nearest - 1] where candidate >= 0 && candidate < text.length {
+            let range = NSRange(location: candidate, length: 1)
+            guard rect(of: range, in: textView).insetBy(dx: -1, dy: -2).contains(point) else { continue }
+            let position = editor.lineIndex.position(at: candidate)
+            if editor.overlay.diagnostics.contains(where: { covers($0, position) }) { return (candidate, range) }
+        }
+        return nil
+    }
+
+    private func covers(_ diagnostic: Diagnostic, _ position: TextPosition) -> Bool {
+        guard diagnostic.severity != .hint else { return false }
+        if diagnostic.range.start == diagnostic.range.end { return position == diagnostic.range.start }
+        return diagnostic.range.start <= position && position < diagnostic.range.end
+    }
+
     func mouseMoved(at point: NSPoint, commandDown: Bool) {
-        guard Preferences.hoverInfo, let editor, let document = editor.document, document.language != .plaintext || !editor.overlay.diagnostics.isEmpty,
-              let hit = identifier(at: point) else {
+        guard Preferences.hoverInfo, let editor, let document = editor.document, let hit = hoverTarget(at: point) else {
             hideHover()
             return
         }
@@ -80,13 +103,16 @@ final class EditorIntelligence {
         guard let editor else { return }
         let position = editor.lineIndex.position(at: hit.offset)
         var sections: [InfoSection] = editor.overlay.diagnostics
-            .filter { $0.severity != .hint && $0.range.start <= position && position <= $0.range.end }
+            .filter { covers($0, position) }
+            .sorted { $0.severity < $1.severity }
             .prefix(3)
             .map { diagnostic in
                 let tail = [diagnostic.source, diagnostic.code].compactMap { $0 }.joined(separator: " ")
                 return .diagnostic(diagnostic.severity, tail.isEmpty ? diagnostic.message : "\(diagnostic.message)  (\(tail))")
             }
-        if document.language != .plaintext, let service = editor.languageService,
+        let text = editor.text as NSString
+        let onWord = hit.offset < text.length && EditorController.isIdentifier(text.character(at: hit.offset))
+        if onWord, document.language != .plaintext, let service = editor.languageService,
            let markdown = await service.hover(document, at: position) {
             sections.append(.markdown(markdown))
         }
@@ -166,10 +192,9 @@ final class EditorIntelligence {
         // Anchor on the line above the caret's own line so the popup never covers what's being typed.
         guard let target = editor.rectInContainer(forCharacterRange: NSRange(location: caret, length: 0)) else { return }
         let index = signature.activeParameter ?? help.activeParameter
-        var sections: [InfoSection] = [.signature(
-            label: signature.label, active: help.activeParameterRange,
-            counter: help.signatures.count > 1 ? "\(min(max(help.activeSignature, 0), help.signatures.count - 1) + 1)/\(help.signatures.count)" : nil
-        )]
+        let total = help.signatures.count
+        let counter = total > 1 ? "\(min(max(help.activeSignature, 0), total - 1) + 1)/\(total)" : nil
+        var sections: [InfoSection] = [.signature(label: signature.label, active: help.activeParameterRange, counter: counter)]
         if signature.parameterDocumentation.indices.contains(index), let doc = signature.parameterDocumentation[index] {
             sections.append(.markdown(doc))
         } else if let doc = signature.documentation {
