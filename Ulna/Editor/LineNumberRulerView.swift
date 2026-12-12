@@ -81,6 +81,27 @@ final class LineNumberRulerView: NSRulerView {
         path.stroke()
     }
 
+    /// A bar beside the line numbers: green for added, blue for modified, a red notch where lines were removed.
+    private func drawChangeMarker(_ marker: EditorController.ChangeMarker, y: CGFloat, height: CGFloat, firstFragment: Bool) {
+        switch marker {
+        case .added:
+            NSColor.systemGreen.setFill()
+            NSRect(x: 2, y: y, width: 3, height: height).fill()
+        case .modified:
+            NSColor.systemBlue.setFill()
+            NSRect(x: 2, y: y, width: 3, height: height).fill()
+        case .deletedAbove:
+            guard firstFragment else { return }
+            let notch = NSBezierPath()
+            notch.move(to: NSPoint(x: 1, y: y - 3))
+            notch.line(to: NSPoint(x: 8, y: y))
+            notch.line(to: NSPoint(x: 1, y: y + 3))
+            notch.close()
+            NSColor.systemRed.setFill()
+            notch.fill()
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         theme.background.setFill()
         bounds.intersection(dirtyRect).fill()
@@ -112,12 +133,16 @@ final class LineNumberRulerView: NSRulerView {
             for lineFragment in fragment.textLineFragments {
                 let offset = fragmentOffset + lineFragment.characterRange.location
                 let line = index.line(containing: offset)
-                // Only label the first visual line of each logical line (skip soft-wrapped continuations).
-                guard index.lineStarts.indices.contains(line), index.lineStarts[line] == offset else { continue }
-
                 let bounds = lineFragment.typographicBounds
                 let yInText = frame.minY + bounds.minY + origin.y
                 let y = convert(NSPoint(x: 0, y: yInText), from: textView).y
+                let isFirstFragment = index.lineStarts.indices.contains(line) && index.lineStarts[line] == offset
+                if let marker = controller.changeMarker(ofLine: line) {
+                    drawChangeMarker(marker, y: y, height: bounds.height, firstFragment: isFirstFragment)
+                }
+                // Only label the first visual line of each logical line (skip soft-wrapped continuations).
+                guard isFirstFragment else { continue }
+
                 let label = "\(line + 1)" as NSString
                 let attributes = line == caretLine ? active : normal
                 let size = label.size(withAttributes: attributes)

@@ -100,6 +100,53 @@ public struct GitClient: Sendable {
         return value.isEmpty ? nil : value
     }
 
+    // MARK: - Diffs and merges
+
+    /// One file's diff: work tree against the index, or (`staged`) the index against HEAD.
+    public func diff(path: String, staged: Bool) async -> Result<FileDiff, GitFailure> {
+        var arguments = ["diff", "--no-color", "--no-ext-diff", "--no-renames", "-U3"]
+        if staged { arguments.append("--cached") }
+        arguments += ["--", path]
+        return await run(arguments, timeout: 30).map { UnifiedDiffParser.parse($0) }
+    }
+
+    /// The committed text of a file (for the editor gutter); nil when it isn't in HEAD.
+    public func headContent(path: String) async -> String? {
+        guard case .success(let text) = await run(["show", "HEAD:\(path)"], timeout: 15) else { return nil }
+        return text
+    }
+
+    /// Applies a patch to the index (`cached`) or work tree; `reverse` undoes it. Used for stage, unstage and
+    /// discard of single hunks.
+    public func applyPatch(_ patch: String, cached: Bool, reverse: Bool) async -> Result<Void, GitFailure> {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ulna-\(UUID().uuidString).patch")
+        do { try patch.write(to: file, atomically: true, encoding: .utf8) } catch {
+            return .failure(.failed("Couldn’t write the patch: \(error.localizedDescription)"))
+        }
+        defer { try? FileManager.default.removeItem(at: file) }
+        var arguments = ["apply", "--recount", "--whitespace=nowarn"]
+        if cached { arguments.append("--cached") }
+        if reverse { arguments.append("-R") }
+        arguments.append(file.path)
+        return await run(arguments, timeout: 30).map { _ in }
+    }
+
+    /// Resolves a conflicted file by taking one side wholesale, then stages it.
+    public func resolve(path: String, takingOurs: Bool) async -> Result<Void, GitFailure> {
+        let checkout = await run(["checkout", takingOurs ? "--ours" : "--theirs", "--", path], timeout: 30)
+        if case .failure(let failure) = checkout { return .failure(failure) }
+        return await run(["add", "--", path], timeout: 30).map { _ in }
+    }
+
+    public func isMerging() async -> Bool {
+        if case .success = await run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], timeout: 10) { return true }
+        return false
+    }
+
+    public func abortMerge() async -> Result<Void, GitFailure> {
+        await run(["merge", "--abort"], timeout: 30).map { _ in }
+    }
+
     // MARK: - Changing
 
     public func stage(_ paths: [String]) async -> Result<Void, GitFailure> {

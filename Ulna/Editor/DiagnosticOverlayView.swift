@@ -12,6 +12,12 @@ final class DiagnosticOverlayView: NSView {
     private var multiSelections: [NSRange] = []
     /// Where each fold's "⋯" marker was last drawn, for clicks.
     private var foldMarkers: [(rect: NSRect, index: Int)] = []
+    /// Where each "Accept Current / Incoming / Both" label was last drawn, for clicks.
+    private var conflictLabels: [(rect: NSRect, block: ConflictBlock, resolution: ConflictBlock.Resolution)] = []
+
+    func conflictAction(at point: NSPoint) -> (block: ConflictBlock, resolution: ConflictBlock.Resolution)? {
+        conflictLabels.first { $0.rect.insetBy(dx: -2, dy: -2).contains(point) }.map { ($0.block, $0.resolution) }
+    }
 
     func update(brackets: [NSRange], selections: [NSRange]) {
         guard brackets != bracketRanges || selections != multiSelections else { return }
@@ -41,6 +47,7 @@ final class DiagnosticOverlayView: NSView {
         let index = controller.lineIndex
         let origin = controller.textView.textContainerOrigin
         let visible = dirtyRect.intersection(bounds)
+        drawConflicts(controller, layoutManager, origin: origin, visible: visible)
         drawSelections(controller, layoutManager, origin: origin, visible: visible)
         drawBrackets(controller, layoutManager, origin: origin, visible: visible)
         drawFoldMarkers(controller, layoutManager, origin: origin, visible: visible)
@@ -64,7 +71,7 @@ final class DiagnosticOverlayView: NSView {
 
     // MARK: - Brackets, extra cursors, folds
 
-    private func rects(for range: NSRange, _ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint) -> [NSRect] {
+    func rects(for range: NSRange, _ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint) -> [NSRect] {
         guard let textRange = controller.textRange(for: range) else { return [] }
         var found: [NSRect] = []
         layout.enumerateTextSegments(in: textRange, type: .standard, options: []) { _, frame, _, _ in
@@ -101,6 +108,71 @@ final class DiagnosticOverlayView: NSView {
             } else {
                 controller.theme.selection.withAlphaComponent(0.55).setFill()
                 for rect in rects(for: range, controller, layout, origin: origin) where rect.intersects(visible) { rect.fill() }
+            }
+        }
+    }
+
+    // MARK: - Merge conflicts
+
+    /// Tints the two sides of each conflict near the viewport and adds "Accept …" links on the opening marker line.
+    private func drawConflicts(_ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint, visible: NSRect) {
+        conflictLabels = []
+        guard !controller.conflicts.isEmpty else { return }
+        let textView = controller.textView
+        let index = controller.lineIndex
+        let starts = index.lineStarts
+        let length = (textView.string as NSString).length
+        let firstOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: visible.minY))
+        let lastOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: visible.maxY))
+        let firstLine = index.line(containing: min(firstOffset, length))
+        let lastLine = index.line(containing: min(lastOffset, length))
+        let right = (textView.enclosingScrollView?.contentView.bounds.maxX ?? bounds.maxX) - 12
+
+        func lineRect(_ line: Int) -> NSRect? {
+            guard starts.indices.contains(line) else { return nil }
+            let end = line + 1 < starts.count ? starts[line + 1] - 1 : length
+            let range = NSRange(location: starts[line], length: max(end - starts[line], 1))
+            return rects(for: range, controller, layout, origin: origin).first
+        }
+        func band(_ top: CGFloat, _ bottom: CGFloat, _ color: NSColor) {
+            guard bottom > top else { return }
+            color.setFill()
+            NSRect(x: 0, y: top, width: max(bounds.width, right + 12), height: bottom - top).fill()
+        }
+
+        for block in controller.conflicts.prefix(200) where block.end >= firstLine - 1 && block.start <= lastLine + 1 {
+            guard let open = lineRect(block.start), let separator = lineRect(block.separator), let close = lineRect(block.end) else { continue }
+            let baseRect = block.base.flatMap(lineRect)
+            let marker = NSColor.secondaryLabelColor.withAlphaComponent(0.16)
+            band(open.minY, open.maxY, marker)
+            band(open.maxY, (baseRect ?? separator).minY, NSColor.systemGreen.withAlphaComponent(0.13))
+            if let baseRect {
+                band(baseRect.minY, baseRect.maxY, marker)
+                band(baseRect.maxY, separator.minY, NSColor.secondaryLabelColor.withAlphaComponent(0.08))
+            }
+            band(separator.minY, separator.maxY, marker)
+            band(separator.maxY, close.minY, NSColor.systemBlue.withAlphaComponent(0.13))
+            band(close.minY, close.maxY, marker)
+
+            // Right-aligned links on the opening marker line, drawn right to left.
+            let entries: [(String, ConflictBlock.Resolution)] = [("Accept Both", .both), ("Accept Incoming", .incoming), ("Accept Current", .current)]
+            let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            let link: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.controlAccentColor]
+            let divider: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
+            var x = right
+            for (position, entry) in entries.enumerated() {
+                let label = entry.0 as NSString
+                let size = label.size(withAttributes: link)
+                x -= size.width
+                let rect = NSRect(x: x, y: open.midY - size.height / 2, width: size.width, height: size.height)
+                label.draw(at: rect.origin, withAttributes: link)
+                conflictLabels.append((rect, block, entry.1))
+                if position < entries.count - 1 {
+                    let bar = " | " as NSString
+                    let barWidth = bar.size(withAttributes: divider).width
+                    x -= barWidth
+                    bar.draw(at: NSPoint(x: x, y: rect.minY), withAttributes: divider)
+                }
             }
         }
     }

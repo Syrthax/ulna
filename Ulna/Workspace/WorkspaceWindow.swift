@@ -38,6 +38,7 @@ struct WorkspaceWindow: View {
         }
         .onChange(of: workspace.rootURL) { _, url in rootPath = url?.path ?? "" }
         .onChange(of: workspace.activeDocument?.id) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
+        .modifier(GutterAndSessionObservers(workspace: workspace))
         .onChange(of: workspace.activeDocument?.cursor) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             workspace.checkExternalChanges()
@@ -151,7 +152,9 @@ struct WorkspaceWindow: View {
                 if !workspace.documents.isEmpty {
                     TabBar(workspace: workspace)
                 }
-                if let document = workspace.activeDocument {
+                if let request = workspace.gitDiff {
+                    GitDiffView(workspace: workspace, request: request).id(request.id)
+                } else if let document = workspace.activeDocument {
                     Group {
                         if document.isPreviewable, document.viewMode == .preview {
                             PreviewView(document: document, bottomInset: statusBarInset)
@@ -231,6 +234,22 @@ struct WorkspaceWindow: View {
         if workspace.rootURL == nil, !rootPath.isEmpty, FileManager.default.fileExists(atPath: rootPath) {
             workspace.openFolder(URL(fileURLWithPath: rootPath))
         }
+    }
+}
+
+/// Keeps gutter change markers and the saved session in step with the workspace.
+private struct GutterAndSessionObservers: ViewModifier {
+    let workspace: WorkspaceModel
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: workspace.activeDocument?.id) { _, _ in
+                workspace.refreshGutters(fetchBase: false)
+                workspace.scheduleSessionSave()
+            }
+            .onChange(of: workspace.git.revision) { _, _ in workspace.refreshGutters() }
+            .onChange(of: workspace.git.availability) { _, _ in workspace.refreshGutters() }
+            .onChange(of: workspace.sidebarMode) { _, _ in workspace.scheduleSessionSave() }
     }
 }
 

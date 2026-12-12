@@ -212,7 +212,12 @@ struct GitSidebarView: View {
                 HStack {
                     Text("\(title) · \(changes.count)")
                     Spacer()
-                    if key == "staged" {
+                    if key == "conflicts" {
+                        if git.merging {
+                            Button("Abort Merge", systemImage: "xmark.circle") { git.abortMerge() }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Abort the merge")
+                        }
+                    } else if key == "staged" {
                         Button("Unstage All", systemImage: "minus") { git.unstageAll() }
                             .labelStyle(.iconOnly).buttonStyle(.borderless).help("Unstage all changes")
                     } else if key == "changes" {
@@ -303,8 +308,14 @@ private struct ChangeRow: View {
                 Button("Stage") { git.stage([change]) }
                 if !change.isConflicted { Button("Discard Changes…", role: .destructive, action: onDiscard) }
             }
+            if change.isConflicted {
+                Divider()
+                Button("Accept Ours (This File)") { git.resolve(change, takingOurs: true) }
+                Button("Accept Theirs (This File)") { git.resolve(change, takingOurs: false) }
+            }
             Divider()
-            Button("Open File") { open() }.disabled(kind == .deleted)
+            if !change.isConflicted { Button("Open Changes") { open() } }
+            Button("Open File") { openFile() }.disabled(kind == .deleted)
             Button("Reveal in Finder") {
                 if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
@@ -321,7 +332,12 @@ private struct ChangeRow: View {
             .labelStyle(.iconOnly).buttonStyle(.borderless).help(title)
     }
 
+    /// A click shows the changes; conflicted files open in the editor, where the markers can be resolved.
     private func open() {
+        if change.isConflicted { openFile() } else { workspace.openDiff(change, staged: staged) }
+    }
+
+    private func openFile() {
         guard kind != .deleted, let url, FileManager.default.fileExists(atPath: url.path) else { return }
         workspace.open(url)
     }

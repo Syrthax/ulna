@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UlnaCore
 
 /// Menu bar. Every action also lives in the command palette.
 struct UlnaCommands: Commands {
@@ -18,9 +19,21 @@ struct UlnaCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(workspace == nil)
             Menu("Open Recent") {
-                ForEach(RecentFolders.all, id: \.self) { url in
+                let recents = RecentItems.shared
+                ForEach(recents.folders, id: \.self) { url in
                     Button(url.lastPathComponent) { workspace?.openFolder(url) }
                 }
+                if !recents.files.isEmpty {
+                    Divider()
+                    ForEach(recents.files, id: \.self) { url in
+                        Button("\(url.lastPathComponent) — \(url.deletingLastPathComponent().lastPathComponent)") {
+                            workspace?.open(url)
+                        }
+                    }
+                }
+                Divider()
+                Button("Clear Menu") { recents.clear() }
+                    .disabled(recents.folders.isEmpty && recents.files.isEmpty)
             }
             .disabled(workspace == nil)
             Divider()
@@ -83,6 +96,26 @@ struct UlnaCommands: Commands {
             Button("Unfold") { workspace?.activeDocument?.editor.unfoldAtCaret() }
                 .keyboardShortcut("]", modifiers: [.command, .option])
                 .disabled(workspace?.activeDocument == nil)
+            Menu("Changes") {
+                Button("Next Change") { workspace?.goToChange(forward: true) }
+                    .keyboardShortcut(Self.functionKey(3), modifiers: .option)
+                Button("Previous Change") { workspace?.goToChange(forward: false) }
+                    .keyboardShortcut(Self.functionKey(3), modifiers: [.option, .shift])
+            }
+            .disabled(workspace?.activeDocument == nil)
+            Menu("Merge Conflicts") {
+                Button("Accept Current Change") { resolveConflict(.current) }
+                Button("Accept Incoming Change") { resolveConflict(.incoming) }
+                Button("Accept Both Changes") { resolveConflict(.both) }
+                Divider()
+                Button("Accept All Current") { workspace?.activeDocument?.editor.resolveAllConflicts(as: .current) }
+                Button("Accept All Incoming") { workspace?.activeDocument?.editor.resolveAllConflicts(as: .incoming) }
+                Divider()
+                Button("Next Conflict") { workspace?.activeDocument?.editor.goToConflict(forward: true) }
+                Button("Previous Conflict") { workspace?.activeDocument?.editor.goToConflict(forward: false) }
+            }
+            .disabled(workspace?.activeDocument?.editor.conflicts.isEmpty ?? true)
+            Divider()
             Button("Fold All") { workspace?.activeDocument?.editor.foldAll() }
                 .disabled(workspace?.activeDocument == nil)
             Button("Unfold All") { workspace?.activeDocument?.editor.unfoldAll() }
@@ -217,6 +250,11 @@ struct UlnaCommands: Commands {
             Button("Previous Editor") { workspace?.selectAdjacentTab(-1) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
         }
+    }
+
+    private func resolveConflict(_ resolution: ConflictBlock.Resolution) {
+        guard let editor = workspace?.activeDocument?.editor, let block = editor.conflictAtCaret() else { return }
+        editor.resolveConflict(block, as: resolution)
     }
 
     /// F1…F12 as a menu key equivalent.

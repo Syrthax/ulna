@@ -29,6 +29,10 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     let overlay = DiagnosticOverlayView(frame: .zero)
     /// Text hidden by code folding: whole lines, sorted. Adjusted as the text changes; a fold the user edits into opens.
     private(set) var foldedRanges: [NSRange] = []
+    /// Where the text differs from the committed version, for the gutter. Set by the workspace.
+    var changeRegions: [LineChangeRegion] = []
+    /// Merge-conflict blocks in the text.
+    var conflicts: [ConflictBlock] = []
     private var wrapApplied: Bool?
     private var scrollObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
@@ -56,13 +60,19 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         configure()
         textView.string = text
         ruler.controller = self
+        refreshConflicts()
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         textView.completion = completion
         textView.intelligence = intelligence
         textView.onMultiEdit = { [weak self] edits in self?.applyToSelections(edits) }
         textView.onToggleCursor = { [weak self] offset in self?.toggleCursor(at: offset) }
         textView.onFoldMarkerClick = { [weak self] point in
-            guard let self, let fold = self.foldIndex(at: point) else { return false }
+            guard let self else { return false }
+            if let hit = self.overlay.conflictAction(at: point) {
+                self.resolveConflict(hit.block, as: hit.resolution)
+                return true
+            }
+            guard let fold = self.foldIndex(at: point) else { return false }
             self.unfold(at: fold)
             return true
         }
@@ -187,6 +197,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         cachedIndex = nil
         pendingEdits.removeAll()
         textView.setSelectedRange(lineIndex.clamp(NSRange(location: selection.location, length: 0)))
+        refreshConflicts()
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         ruler.needsDisplay = true
         highlighter?.invalidateAll()
@@ -303,6 +314,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         ruler.needsDisplay = true
         overlay.needsDisplay = true
+        refreshConflicts()
         intelligence.hideHover()
         onTextChange?()
         if !textView.isTyping && !textView.applyingCompletion { completion.textDidChange() }

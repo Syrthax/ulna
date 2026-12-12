@@ -27,6 +27,8 @@ final class EditorDocument: Identifiable {
     @ObservationIgnored private var initialText: String?
     @ObservationIgnored private var savedModificationDate: Date?
     @ObservationIgnored private var editorStorage: EditorController?
+    /// Caret and scroll from a saved session, applied when the editor is first created.
+    @ObservationIgnored private var pendingView: (cursor: Int, scrollY: Double)?
 
     var name: String { url.lastPathComponent }
 
@@ -48,7 +50,38 @@ final class EditorDocument: Identifiable {
         controller.onSelectionChange = { [weak self] position in self?.cursor = position }
         controller.completion.languageService = { [weak self] in self?.languageProvider?() }
         editorStorage = controller
+        if let view = pendingView {
+            pendingView = nil
+            controller.restoreView(cursor: view.cursor, scrollY: view.scrollY)
+        }
         return controller
+    }
+
+    /// The editor exists (the tab has been shown); markers and the like needn't create one just to update it.
+    var hasEditor: Bool { editorStorage != nil }
+
+    // MARK: - Session
+
+    /// Caret offset (UTF-16) and vertical scroll, for saving.
+    var viewState: (cursor: Int, scrollY: Double) {
+        guard let editorStorage else { return pendingView ?? (0, 0) }
+        return (editorStorage.textView.selectedRange().location, Double(editorStorage.scrollView.contentView.bounds.origin.y))
+    }
+
+    var savedDiskTime: Double? { savedModificationDate?.timeIntervalSince1970 }
+
+    func restoreView(cursor: Int, scrollY: Double) {
+        if let editorStorage { editorStorage.restoreView(cursor: cursor, scrollY: scrollY) } else { pendingView = (cursor, scrollY) }
+    }
+
+    /// Puts back text that was unsaved when the app last closed. The tab is dirty again; if the file also changed on
+    /// disk meanwhile, the usual "changed on disk" prompt follows.
+    func adoptUnsavedText(_ text: String, diskModified: Double?) {
+        if let editorStorage { editorStorage.replaceAllText(text) } else { initialText = text }
+        if let diskModified { savedModificationDate = Date(timeIntervalSince1970: diskModified) }
+        isDirty = true
+        version += 1
+        onEdit?(self)
     }
 
     var text: String { editorStorage?.text ?? initialText ?? "" }

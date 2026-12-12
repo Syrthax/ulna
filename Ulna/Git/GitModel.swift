@@ -26,6 +26,10 @@ final class GitModel {
     private(set) var github = GitHubState.idle
     /// Label of the running operation ("Pushing…"), `nil` when idle.
     private(set) var busy: String?
+    /// Bumped after every refresh, so views showing diffs reload even when the status list looks the same.
+    private(set) var revision = 0
+    /// A merge is in progress (there is a `MERGE_HEAD`).
+    private(set) var merging = false
     var commitMessage = ""
     /// Called with a message when an operation fails.
     @ObservationIgnored var onError: ((String) -> Void)?
@@ -107,6 +111,9 @@ final class GitModel {
             if newStashes != stashes { stashes = newStashes }
             let newRepo = remoteURL.flatMap { GitHubRepo.parse(remoteURL: $0) }
             if newRepo != repo { repo = newRepo }
+            let isMerging = await client.isMerging()
+            if isMerging != merging { merging = isMerging }
+            revision += 1
         } while needsRerun
         if includeGitHub { await refreshGitHub() }
     }
@@ -164,6 +171,61 @@ final class GitModel {
     func createBranch(_ name: String) { run("Creating branch…", includeGitHub: true) { await $0.createBranch(name) } }
     func stash() { run("Stashing…") { await $0.stashPush() } }
     func popStash(_ stash: GitStash) { run("Applying stash…") { await $0.stashPop(stash.ref) } }
+
+    // MARK: - Diffs and merges
+
+    /// The path of a file relative to the repository root, `nil` when it lies outside.
+    func relativePath(of url: URL) -> String? {
+        guard let root = repoRoot?.resolvingSymlinksInPath().path else { return nil }
+        let path = url.resolvingSymlinksInPath().path
+        guard path.hasPrefix(root + "/") else { return nil }
+        return String(path.dropFirst(root.count + 1))
+    }
+
+    /// The diff to show for a change. Untracked files are shown as entirely added.
+    func diff(path: String, staged: Bool) async -> Result<FileDiff, GitFailure> {
+        guard let client else { return .failure(.failed("No repository.")) }
+        let untracked = status.changes.first { $0.path == path }?.isUntracked == true
+        if untracked && !staged {
+            let url = client.root.appendingPathComponent(path)
+            guard let data = try? Data(contentsOf: url) else { return .failure(.failed("Couldn’t read the file.")) }
+            guard let text = String(data: data, encoding: .utf8) else {
+                return .success(UnifiedDiffParser.parse("Binary files /dev/null and b/\(path) differ\n"))
+            }
+            return .success(FileDiff.allAdded(text, path: path))
+        }
+        return await client.diff(path: path, staged: staged)
+    }
+
+    /// The committed text for the editor gutter. `nil` when the file isn't in HEAD.
+    func committedText(of url: URL) async -> String? {
+        guard let client, let path = relativePath(of: url) else { return nil }
+        return await client.headContent(path: path)
+    }
+
+    /// Whether git considers the file new (so every line counts as added).
+    func isNewFile(_ url: URL) -> Bool {
+        guard let path = relativePath(of: url), let change = status.changes.first(where: { $0.path == path }) else { return false }
+        return change.isUntracked || change.index == .added
+    }
+
+    enum HunkAction { case stage, unstage, discard }
+
+    func apply(_ hunk: DiffHunk, of diff: FileDiff, action: HunkAction) {
+        let patch = diff.patch(for: hunk)
+        switch action {
+        case .stage: run("Staging…") { await $0.applyPatch(patch, cached: true, reverse: false) }
+        case .unstage: run("Unstaging…") { await $0.applyPatch(patch, cached: true, reverse: true) }
+        case .discard: run("Discarding…") { await $0.applyPatch(patch, cached: false, reverse: true) }
+        }
+    }
+
+    /// Settles a conflicted file by taking one side whole, and stages it.
+    func resolve(_ change: GitChange, takingOurs: Bool) {
+        run(takingOurs ? "Keeping ours…" : "Keeping theirs…") { await $0.resolve(path: change.path, takingOurs: takingOurs) }
+    }
+
+    func abortMerge() { run("Aborting merge…") { await $0.abortMerge() } }
 
     func openOnGitHub(_ path: String = "") {
         guard var url = repo?.webURL else { return }

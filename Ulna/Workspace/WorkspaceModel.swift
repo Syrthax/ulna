@@ -51,6 +51,17 @@ final class WorkspaceModel {
     var navigationBack: [NavigationPoint] = []
     var navigationForward: [NavigationPoint] = []
 
+    /// A file's diff shown in place of the editor, from the Source Control list.
+    var gitDiff: GitDiffRequest?
+    /// Open files' committed text for gutter markers. `.some(nil)` means "not comparable" (ignored file).
+    @ObservationIgnored var gutterBase: [URL: String?] = [:]
+    @ObservationIgnored var gutterTasks: [EditorDocument.ID: Task<Void, Never>] = [:]
+    @ObservationIgnored var sessionTask: Task<Void, Never>?
+    /// While a saved session is being reopened, so the half-restored state isn't saved over it.
+    @ObservationIgnored var isRestoringSession = false
+    /// "Don’t Save" on quit: unsaved text must not come back from the session either.
+    @ObservationIgnored var discardUnsavedInSession = false
+
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: FileSystemWatcher?
     @ObservationIgnored private var indexDebounce: Task<Void, Never>?
@@ -126,6 +137,7 @@ final class WorkspaceModel {
 
     func openFolder(_ url: URL) {
         guard url != rootURL else { return }
+        saveSessionNow()
         rootURL = url
         language?.shutdown()
         search.clear()
@@ -136,11 +148,14 @@ final class WorkspaceModel {
         treeSelection = nil
         treeEdit = nil
         RecentFolders.add(url)
+        RecentItems.shared.add(folder: url)
+        gutterBase = [:]
         rebuildIndex()
         git.setFolder(url)
         extensionHost.start(root: url)
         for document in documents { extensionHost.didOpen(document) }
         watcher = FileSystemWatcher(root: url) { [weak self] in self?.filesChangedOnDisk() }
+        restoreSession()
     }
 
     /// Something under the root changed (terminal, git, another app). Refresh the tree now and the index soon.
@@ -158,6 +173,7 @@ final class WorkspaceModel {
 
     /// Stops background work tied to this window (language servers, shells, file watching).
     func shutdown() {
+        saveSessionNow()
         language?.shutdown()
         extensionHost.shutdown()
         runner.stop()
@@ -193,10 +209,12 @@ final class WorkspaceModel {
 
     // MARK: - Documents
 
-    func open(_ url: URL) {
+    func open(_ url: URL, remember: Bool = true) {
         extensionDetail = nil
         extensionHost.activePanelID = nil
+        gitDiff = nil
         let url = url.standardizedFileURL
+        if remember { RecentItems.shared.add(file: url) }
         if let existing = documents.first(where: { $0.url == url }) {
             activeDocumentID = existing.id
             return
@@ -207,6 +225,8 @@ final class WorkspaceModel {
             document.onEdit = { [weak self] document in
                 self?.language?.didChange(document)
                 self?.extensionHost.didChange(document)
+                self?.updateGutter(for: document, fetchBase: false)
+                self?.scheduleSessionSave()
             }
             document.languageProvider = { [weak self] in self?.language }
             document.onCommand = { [weak self] document, command, position in
@@ -234,7 +254,9 @@ final class WorkspaceModel {
     }
 
     func activate(_ document: EditorDocument) {
+        gitDiff = nil
         activeDocumentID = document.id
+        scheduleSessionSave()
     }
 
     /// Closes a tab, asking first if it has unsaved changes.
@@ -249,6 +271,8 @@ final class WorkspaceModel {
     func close(_ document: EditorDocument) {
         guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
         documents.remove(at: index)
+        gutterTasks[document.id]?.cancel()
+        gutterTasks[document.id] = nil
         language?.didClose(document)
         extensionHost.didClose(document)
         if activeDocumentID == document.id {
@@ -256,6 +280,7 @@ final class WorkspaceModel {
             activeDocumentID = next?.id
         }
         if pendingClose?.id == document.id { pendingClose = nil }
+        scheduleSessionSave()
     }
 
     func closeOthers(than document: EditorDocument) {

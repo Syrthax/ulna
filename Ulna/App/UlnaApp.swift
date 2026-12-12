@@ -60,10 +60,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let saved = dirty.map { $0.saveAll() }
             return saved.contains(false) ? .terminateCancel : .terminateNow
         case .alertThirdButtonReturn:
+            dirty.forEach { $0.discardUnsavedInSession = true }
             return .terminateNow
         default:
             return .terminateCancel
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        WorkspaceRegistry.shared.all.forEach { $0.saveSessionNow() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
