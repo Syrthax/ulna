@@ -171,6 +171,18 @@ final class EditorController: NSObject, NSTextViewDelegate {
         highlighter?.highlightVisible()
     }
 
+    /// Applies several edits (offsets refer to the text before any of them) as ordinary, undoable typing.
+    @discardableResult
+    func applyEdits(_ edits: [(range: NSRange, text: String)]) -> Bool {
+        let prepared = edits.map { (range: lineIndex.clamp($0.range), text: $0.text) }.sorted { $0.range.location > $1.range.location }
+        for edit in prepared {
+            guard textView.shouldChangeText(in: edit.range, replacementString: edit.text) else { return false }
+            textView.textStorage?.replaceCharacters(in: edit.range, with: edit.text)
+            textView.didChangeText()
+        }
+        return true
+    }
+
     /// Moves the caret to a one-based line number and reveals it.
     func goTo(line: Int, column: Int = 1) {
         let offset = lineIndex.offset(of: TextPosition(line: line - 1, character: max(column - 1, 0)))

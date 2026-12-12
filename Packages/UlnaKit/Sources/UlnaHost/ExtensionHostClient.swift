@@ -63,6 +63,8 @@ public enum ExtensionHostEvent: Sendable {
     case diagnostics(uri: String, owner: String, items: [Diagnostic])
     case output(channel: String, text: String)
     case setting(key: String, value: JSONValue)
+    /// Any other notification from the host (views, webviews, terminals, trees, editor commands).
+    case notification(method: String, params: JSONValue)
 }
 
 /// Runs the Node extension host, supervises it, and exposes the app-facing API.
@@ -307,8 +309,21 @@ public actor ExtensionHostClient {
         case "configuration/update":
             if let key = params["key"]?.string, let value = params["value"] { continuation.yield(.setting(key: key, value: value)) }
         default:
-            break
+            continuation.yield(.notification(method: method, params: params))
         }
+    }
+
+    // MARK: - Generic pass-through
+
+    /// Fire-and-forget message to the host.
+    public func send(_ method: String, _ params: JSONValue) {
+        connection?.notifyDetached(method, params)
+    }
+
+    /// Request to the host; nil if it isn't running or the call failed.
+    public func call(_ method: String, _ params: JSONValue, timeout: Duration = .seconds(30)) async -> JSONValue? {
+        guard let connection else { return nil }
+        return try? await connection.request(method, params: params, timeout: timeout)
     }
 }
 

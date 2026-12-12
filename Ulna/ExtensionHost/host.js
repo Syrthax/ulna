@@ -4,6 +4,7 @@
 // anything unsupported fails soft (a no-op or a rejected promise), it never takes the host down.
 const fs = require('fs');
 const path = require('path');
+const url = require('url');
 const os = require('os');
 const crypto = require('crypto');
 const Module = require('module');
@@ -21,6 +22,7 @@ function send(message) {
 }
 const notify = (method, params) => send({ jsonrpc: '2.0', method, params });
 function request(method, params) {
+  if (process.env.ULNA_TRACE) log('Extension Host', `request ${method}`);
   return new Promise((resolve, reject) => {
     const id = pendingId++;
     pending.set(id, { resolve, reject });
@@ -104,7 +106,7 @@ class Uri {
   with(c) { return new Uri(c.scheme ?? this.scheme, c.authority ?? this.authority, c.path ?? this.path, c.query ?? this.query, c.fragment ?? this.fragment); }
   toString() {
     if (this.scheme === 'file') return pathToFileURL(this.fsPath).toString();
-    return `${this.scheme}://${this.authority}${this.path}${this.query ? '?' + this.query : ''}${this.fragment ? '#' + this.fragment : ''}`;
+    return `${this.scheme}://${this.authority}${encodeURI(this.path)}${this.query ? '?' + this.query : ''}${this.fragment ? '#' + this.fragment : ''}`;
   }
   toJSON() { return { scheme: this.scheme, authority: this.authority, path: this.path, query: this.query, fragment: this.fragment, fsPath: this.fsPath }; }
 }
@@ -152,7 +154,17 @@ class CancellationTokenSource {
   constructor() { this._emitter = new EventEmitter(); this.token = { isCancellationRequested: false, onCancellationRequested: this._emitter.event }; }
   cancel() { if (!this.token.isCancellationRequested) { this.token.isCancellationRequested = true; this._emitter.fire(); } } dispose() { this._emitter.dispose(); }
 }
-class WorkspaceEdit { constructor() { this.edits = []; } replace(uri, range, text) { this.edits.push({ uri, range, text }); } insert(uri, p, t) { this.replace(uri, new Range(p, p), t); } delete(uri, r) { this.replace(uri, r, ''); } }
+class WorkspaceEdit {
+  constructor() { this.edits = []; }
+  replace(uri, range, text) { this.edits.push({ uri, range, text }); } insert(uri, p, t) { this.replace(uri, new Range(p, p), t); } delete(uri, r) { this.replace(uri, r, ''); }
+  set(uri, edits) { for (const e of edits) this.replace(uri, e.range, e.newText); } has(uri) { return this.edits.some((e) => e.uri.toString() === uri.toString()); }
+  get size() { return new Set(this.edits.map((e) => e.uri.toString())).size; }
+  entries() { const m = new Map(); for (const e of this.edits) { const k = e.uri.toString(); if (!m.has(k)) m.set(k, [e.uri, []]); m.get(k)[1].push(new TextEdit(e.range, e.text)); } return [...m.values()]; }
+  createFile() {} deleteFile() {} renameFile() {}
+}
+class TreeItem { constructor(label, collapsibleState = 0) { if (label && label.scheme) { this.resourceUri = label; this.label = path.basename(label.path); } else { this.label = label; } this.collapsibleState = collapsibleState; } }
+const TreeItemCollapsibleState = { None: 0, Collapsed: 1, Expanded: 2 };
+class TabInputText { constructor(uri) { this.uri = uri; } }
 class RelativePattern { constructor(base, pattern) { this.base = typeof base === 'string' ? base : (base.uri ? base.uri.fsPath : base.fsPath); this.pattern = pattern; } }
 class SnippetString { constructor(value = '') { this.value = value; } appendText(t) { this.value += t; return this; } appendTabstop(n = 0) { this.value += `$${n}`; return this; } appendPlaceholder(v, n = 1) { this.value += `\${${n}:${typeof v === 'string' ? v : ''}}`; return this; } }
 class CodeAction { constructor(title, kind) { this.title = title; this.kind = kind; } }
@@ -179,15 +191,25 @@ const CompletionTriggerKind = { Invoke: 0, TriggerCharacter: 1, TriggerForIncomp
 
 // ---------------------------------------------------------------- state
 const state = {
-  root: null, extensionsRoot: null, dataRoot: os.tmpdir(), settings: {}, extensions: [], documents: new Map(), started: false,
+  activeEditor: undefined, root: null, extensionsRoot: null, dataRoot: os.tmpdir(), settings: {}, extensions: [], documents: new Map(), started: false,
 };
 const commandsMap = new Map();
-const providers = { completion: [], hover: [], definition: [] };
+const providers = { completion: [], hover: [], definition: [], format: [] };
 const emitters = {
   openDoc: new EventEmitter(), changeDoc: new EventEmitter(), closeDoc: new EventEmitter(), saveDoc: new EventEmitter(),
   config: new EventEmitter(), activeEditor: new EventEmitter(), folders: new EventEmitter(), extensions: new EventEmitter(),
+  selection: new EventEmitter(), termOpen: new EventEmitter(), termClose: new EventEmitter(), activeTerm: new EventEmitter(),
 };
 const outputChannels = new Map();
+const contextKeys = new Map([['isMac', true], ['isLinux', false], ['isWindows', false], ['isWeb', false], ['vscode.extensionDevelopment', false]]);
+const webviews = new Map();
+const viewProviders = new Map();
+const resolvedViews = new Map();
+const terminals = new Map();
+const treeViews = new Map();
+let webviewCounter = 0;
+let terminalCounter = 0;
+let viewsTimer = null;
 let statusItemCounter = 0;
 
 // ---------------------------------------------------------------- documents
@@ -252,16 +274,19 @@ function getConfiguration(section) {
 }
 
 // ---------------------------------------------------------------- vscode namespaces
+function stubClass() { return stubNamespace('*class*'); }
 function stubNamespace(name) {
   const make = () => new Proxy(function () {}, {
-    get(_t, prop) {
-      if (prop === 'then' || prop === Symbol.toPrimitive) return undefined;
+    get(t, prop) {
+      if (prop === 'prototype') return t.prototype;
+      if (prop === 'then' || prop === 'toJSON' || prop === Symbol.toPrimitive) return undefined;
       if (typeof prop === 'symbol') return undefined;
       if (/^on[A-Z]/.test(prop)) return (listener) => new Disposable(() => {});
       return make();
     },
     apply(_t, _this, args) { return new Disposable(() => {}); },
   });
+  if (name === '*class*') return make();
   return new Proxy({}, { get(_t, prop) {
     if (typeof prop === 'symbol' || prop === 'then') return undefined;
     if (/^on[A-Z]/.test(prop)) return () => new Disposable(() => {});
@@ -294,10 +319,93 @@ function createOutputChannel(name) {
   outputChannels.set(name, channel); return channel;
 }
 
+
+// ---------------------------------------------------------------- when-clauses and view containers
+function whenValue(key) {
+  if (key === 'true') return true; if (key === 'false') return false;
+  if (key.startsWith('config.')) { const r = settingValue(key.slice(7)); return r.found ? r.value : undefined; }
+  if (key === 'workspaceFolderCount') return state.root ? 1 : 0;
+  return contextKeys.has(key) ? contextKeys.get(key) : undefined;
+}
+function evalWhen(expr) {
+  if (!expr) return true;
+  const tokens = String(expr).match(/&&|\|\||==|!=|=~|!|\(|\)|'[^']*'|"[^"]*"|[^\s()&|!=]+/g) || [];
+  let i = 0;
+  const unquote = (t) => String(t || '').replace(/^['"]|['"]$/g, '');
+  function parseOr() { let l = parseAnd(); while (tokens[i] === '||') { i++; const r = parseAnd(); l = !!l || !!r; } return l; }
+  function parseAnd() { let l = parseUnary(); while (tokens[i] === '&&') { i++; const r = parseUnary(); l = !!l && !!r; } return l; }
+  function parseUnary() { if (tokens[i] === '!') { i++; return !parseUnary(); } return parseCompare(); }
+  function parseCompare() {
+    if (tokens[i] === '(') { i++; const v = parseOr(); i++; return v; }
+    const key = tokens[i++]; const op = tokens[i];
+    if (op === '==' || op === '!=') { i++; const rhs = unquote(tokens[i++]); const eq = String(whenValue(key)) === rhs; return op === '==' ? eq : !eq; }
+    return !!whenValue(key);
+  }
+  try { return !!parseOr(); } catch (_) { return false; }
+}
+const BUILTIN_CONTAINERS = new Set(['explorer', 'scm', 'debug', 'test', 'remote', 'extensions']);
+function computeContainers() {
+  const out = [];
+  for (const ext of state.extensions) {
+    const c = ext.packageJSON.contributes || {};
+    const viewsByContainer = c.views || {};
+    const visibleViews = (list) => (list || []).filter((v) => evalWhen(v.when)).map((v) => ({ id: v.id, name: v.name || v.id, type: v.type || 'tree' }));
+    const containers = (c.viewsContainers || {});
+    const resolveIcon = (icon) => (icon && !String(icon).startsWith('$(') ? path.join(ext.dir, icon) : null);
+    const make = (bar, secondary) => {
+      if (!evalWhen(bar.when)) return null;
+      const views = visibleViews(viewsByContainer[bar.id]);
+      return views.length ? { id: bar.id, title: bar.title || ext.packageJSON.name, icon: resolveIcon(bar.icon), codicon: bar.icon && String(bar.icon).startsWith('$(') ? String(bar.icon).slice(2, -1) : null, extensionID: ext.id, views, secondary } : null;
+    };
+    const primary = (containers.activitybar || []).map((b) => make(b, false)).filter(Boolean);
+    out.push(...primary);
+    if (!primary.length) out.push(...(containers.secondarySidebar || []).map((b) => make(b, true)).filter(Boolean));
+    for (const cid of Object.keys(viewsByContainer)) {
+      if (!BUILTIN_CONTAINERS.has(cid)) continue;
+      const views = visibleViews(viewsByContainer[cid]); if (!views.length) continue;
+      out.push({ id: `builtin:${ext.id}:${cid}`, title: (typeof ext.packageJSON.displayName === 'string' && !ext.packageJSON.displayName.startsWith('%') ? ext.packageJSON.displayName : ext.packageJSON.name), icon: null, codicon: null, extensionID: ext.id, views, secondary: false });
+    }
+  }
+  return out;
+}
+function scheduleViewsUpdate() {
+  clearTimeout(viewsTimer);
+  viewsTimer = setTimeout(() => notify('views/update', { containers: computeContainers() }), 40);
+}
+function setContext(key, value) { contextKeys.set(key, value); scheduleViewsUpdate(); }
+
+// ---------------------------------------------------------------- globs (findFiles, watchers, workspaceContains)
+function globToRegExp(glob) {
+  let re = ''; let depth = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*') {
+      if (glob[i + 1] === '*') { i++; if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*'; } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if (c === '{') { re += '(?:'; depth++; }
+    else if (c === '}' && depth > 0) { re += ')'; depth--; }
+    else if (c === ',' && depth > 0) re += '|';
+    else if (c === '[') { const end = glob.indexOf(']', i); if (end > i) { re += glob.slice(i, end + 1); i = end; } else re += '\\['; }
+    else re += c.replace(/[.+^$()|\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+function globBase(pattern) { return typeof pattern === 'string' ? { base: state.root, glob: pattern } : { base: pattern.base || state.root, glob: pattern.pattern }; }
+function walk(dir, visit, limits = { count: 0, max: 100000 }, skip = new Set(['.git', 'node_modules'])) {
+  let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+  for (const e of entries) {
+    if (limits.count++ > limits.max) return;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) { if (skip.has(e.name)) continue; if (visit(full, true) !== false) walk(full, visit, limits, skip); } else visit(full, false);
+  }
+}
+
 const commands = {
   registerCommand(id, callback, thisArg) { commandsMap.set(id, thisArg ? callback.bind(thisArg) : callback); notify('commands/registered', { command: id }); return new Disposable(() => commandsMap.delete(id)); },
   registerTextEditorCommand(id, callback, thisArg) { return commands.registerCommand(id, (...args) => callback.call(thisArg, undefined, undefined, ...args)); },
   async executeCommand(id, ...args) {
+    if (process.env.ULNA_TRACE) log('Extension Host', `executeCommand ${id}`);
+    if (id === 'setContext') { setContext(args[0], args[1]); return undefined; }
     if (commandsMap.has(id)) return commandsMap.get(id)(...args);
     await activateByEvent(`onCommand:${id}`);
     if (commandsMap.has(id)) return commandsMap.get(id)(...args);
@@ -305,6 +413,155 @@ const commands = {
   },
   async getCommands() { return [...commandsMap.keys()]; },
 };
+
+
+// ---------------------------------------------------------------- webviews
+const toFsPath = (u) => (typeof u === 'string' ? u : u && u.fsPath);
+function makeWebview(id, options) {
+  const messages = new EventEmitter();
+  let html = '';
+  let currentOptions = options || {};
+  return {
+    get html() { return html; }, set html(value) { html = String(value); notify('webview/html', { id, html }); },
+    get options() { return currentOptions; },
+    set options(value) { currentOptions = value || {}; notify('webview/options', { id, enableScripts: !!currentOptions.enableScripts, roots: webviewRoots(currentOptions) }); },
+    cspSource: 'ulna-resource:',
+    asWebviewUri: (uri) => Uri.from({ scheme: 'ulna-resource', authority: 'local', path: uri.path }),
+    postMessage: async (message) => { notify('webview/postMessage', { id, message }); return true; },
+    onDidReceiveMessage: messages.event, _messages: messages,
+  };
+}
+function webviewRoots(options) {
+  const explicit = options && options.localResourceRoots;
+  if (explicit) return explicit.map(toFsPath);
+  return [state.extensionsRoot, state.root].filter(Boolean);
+}
+function registerWebview(id, viewType, kind, title, options, extra) {
+  const dispose = new EventEmitter(); const viewState = new EventEmitter();
+  const entry = { id, viewType, kind, webview: makeWebview(id, options), dispose, viewState, disposed: false, visible: true };
+  webviews.set(id, entry);
+  notify('webview/create', { id, viewType, kind, title, options: { enableScripts: !!(options && options.enableScripts), retainContextWhenHidden: !!(options && options.retainContextWhenHidden), roots: webviewRoots(options) }, ...extra });
+  return entry;
+}
+function disposeWebview(entry) {
+  if (entry.disposed) return; entry.disposed = true; webviews.delete(entry.id); notify('webview/dispose', { id: entry.id }); entry.dispose.fire(); entry.webview._messages.dispose();
+}
+function createWebviewPanel(viewType, title, showOptions, options) {
+  const id = `panel-${++webviewCounter}`;
+  const entry = registerWebview(id, viewType, 'panel', title, options, {});
+  let currentTitle = title;
+  const panel = {
+    viewType, webview: entry.webview, options: options || {}, iconPath: undefined, viewColumn: ViewColumn.One, active: true, visible: true,
+    get title() { return currentTitle; }, set title(v) { currentTitle = v; notify('webview/title', { id, title: v }); },
+    onDidDispose: entry.dispose.event, onDidChangeViewState: entry.viewState.event,
+    reveal() { notify('webview/reveal', { id }); }, dispose() { disposeWebview(entry); },
+  };
+  entry.panel = panel;
+  return panel;
+}
+async function resolveView(viewType) {
+  await activateByEvent(`onView:${viewType}`);
+  if (resolvedViews.has(viewType)) return resolvedViews.get(viewType);
+  const provider = viewProviders.get(viewType); if (!provider) return null;
+  const id = `view:${viewType}`;
+  const entry = registerWebview(id, viewType, 'view', viewType, provider.options || {}, {});
+  const view = { viewType, webview: entry.webview, title: viewType, description: undefined, badge: undefined, visible: true, onDidDispose: entry.dispose.event, onDidChangeVisibility: entry.viewState.event, show() { notify('webview/reveal', { id }); } };
+  entry.view = view;
+  resolvedViews.set(viewType, id);
+  await provider.provider.resolveWebviewView(view, { state: undefined }, new CancellationTokenSource().token);
+  return id;
+}
+
+// ---------------------------------------------------------------- tab groups (one group; a tab per open document)
+const tabEmitter = new EventEmitter();
+const tabGroupEmitter = new EventEmitter();
+const tabGroup = {
+  viewColumn: 1, isActive: true,
+  get tabs() { return [...state.documents.values()].map((doc) => makeTab(doc)); },
+  get activeTab() { const e = state.activeEditor; return e ? makeTab(e.document) : undefined; },
+};
+function makeTab(doc) {
+  const active = state.activeEditor && state.activeEditor.document === doc;
+  return { label: path.basename(doc.uri.path), input: new TabInputText(doc.uri), group: tabGroup, isActive: !!active, isDirty: !!doc.isDirty, isPinned: false, isPreview: false };
+}
+const tabGroups = { get all() { return [tabGroup]; }, get activeTabGroup() { return tabGroup; }, onDidChangeTabs: tabEmitter.event, onDidChangeTabGroups: tabGroupEmitter.event, close: async () => true };
+function fireTabs(opened = [], closed = [], changed = []) { tabEmitter.fire({ opened, closed, changed }); }
+class TabInputTextDiff { constructor(original, modified) { this.original = original; this.modified = modified; } }
+class TabInputCustom { constructor(uri, viewType) { this.uri = uri; this.viewType = viewType; } }
+class TabInputWebview { constructor(viewType) { this.viewType = viewType; } }
+class TabInputNotebook { constructor(uri, notebookType) { this.uri = uri; this.notebookType = notebookType; } }
+class TabInputTerminal {}
+
+// ---------------------------------------------------------------- terminals
+function createTerminal(a, b, c) {
+  const options = typeof a === 'object' && a ? a : { name: a, shellPath: b, shellArgs: c };
+  const id = `term-${++terminalCounter}`;
+  const term = {
+    name: options.name || 'Terminal', creationOptions: options, processId: Promise.resolve(undefined), exitStatus: undefined, state: { isInteractedWith: false },
+    sendText(text, addNewLine = true) { notify('terminal/sendText', { id, text: String(text) + (addNewLine ? '\n' : '') }); },
+    show() { notify('terminal/show', { id }); }, hide() {}, dispose() { notify('terminal/dispose', { id }); terminals.delete(id); },
+  };
+  terminals.set(id, term);
+  notify('terminal/create', { id, name: term.name, cwd: toFsPath(options.cwd), shellPath: options.shellPath, shellArgs: options.shellArgs, hidden: !!options.hideFromUser });
+  setImmediate(() => emitters.termOpen.fire(term));
+  return term;
+}
+
+// ---------------------------------------------------------------- editors
+async function applyEdits(uri, ops) {
+  return request('editor/applyEdits', { uri: uri.toString(), edits: ops.map((o) => ({ range: { start: { line: o.range.start.line, character: o.range.start.character }, end: { line: o.range.end.line, character: o.range.end.character } }, text: o.text })) });
+}
+function toSelection(s) { return new Selection(new Position(s.anchor.line, s.anchor.character), new Position(s.active.line, s.active.character)); }
+function makeEditor(doc, selections) {
+  const editor = {
+    document: doc, selections, options: { tabSize: 4, insertSpaces: true, cursorStyle: 1, lineNumbers: 1 }, viewColumn: ViewColumn.One, visibleRanges: [new Range(0, 0, 0, 0)],
+    get selection() { return this.selections[0]; }, set selection(s) { this.selections = [s]; },
+    async edit(callback) {
+      const ops = []; const range = (r) => (r instanceof Range ? r : new Range(r, r));
+      callback({ replace: (r, t) => ops.push({ range: range(r), text: t }), insert: (p, t) => ops.push({ range: new Range(p, p), text: t }), delete: (r) => ops.push({ range: r, text: '' }), setEndOfLine() {} });
+      return ops.length ? applyEdits(doc.uri, ops) : true;
+    },
+    async insertSnippet(snippet, location) {
+      const text = (snippet.value || String(snippet)).replace(/\$\{\d+:([^}]*)\}|\$\{\d+\}|\$\d+/g, (_, d) => d || '');
+      const at = location || this.selection; const r = at instanceof Range ? at : new Range(at, at);
+      return applyEdits(doc.uri, [{ range: r, text }]);
+    },
+    revealRange(range) { notify('editor/reveal', { uri: doc.uri.toString(), line: range.start.line, character: range.start.character }); },
+    setDecorations() {}, show() {}, hide() {},
+  };
+  return editor;
+}
+
+// ---------------------------------------------------------------- tree views
+function registerTree(viewId, provider) {
+  const tree = { provider, handles: new Map(), byElement: new Map(), next: 1 };
+  treeViews.set(viewId, tree);
+  if (provider.onDidChangeTreeData) provider.onDidChangeTreeData(() => notify('tree/refresh', { viewId }));
+  return tree;
+}
+function iconInfo(icon) {
+  if (!icon) return null;
+  if (icon instanceof ThemeIcon) return { kind: 'theme', id: icon.id };
+  if (typeof icon === 'string') return { kind: 'file', path: icon };
+  if (icon.fsPath) return { kind: 'file', path: icon.fsPath };
+  const pick = icon.dark || icon.light; return pick ? { kind: 'file', path: toFsPath(pick) } : null;
+}
+const plainText = (v) => (v == null ? undefined : typeof v === 'string' ? v : v.value !== undefined ? v.value : v.label);
+async function treeChildren(viewId, handle) {
+  await activateByEvent(`onView:${viewId}`);
+  const tree = treeViews.get(viewId); if (!tree) return [];
+  const parent = handle == null ? undefined : tree.handles.get(handle);
+  const children = (await tree.provider.getChildren(parent)) || [];
+  const items = [];
+  for (const child of children.slice(0, 5000)) {
+    let item = await tree.provider.getTreeItem(child);
+    if (tree.provider.resolveTreeItem && item) { try { item = (await tree.provider.resolveTreeItem(item, child, new CancellationTokenSource().token)) || item; } catch (_) { /* keep */ } }
+    let h = tree.byElement.get(child); if (h === undefined) { h = tree.next++; tree.byElement.set(child, h); tree.handles.set(h, child); }
+    const label = typeof item.label === 'string' ? item.label : item.label && item.label.label !== undefined ? item.label.label : item.resourceUri ? path.basename(item.resourceUri.path) : '';
+    items.push({ handle: h, label, description: typeof item.description === 'string' ? item.description : undefined, tooltip: plainText(item.tooltip), collapsible: item.collapsibleState ?? 0, icon: iconInfo(item.iconPath), hasCommand: !!item.command, contextValue: item.contextValue });
+  }
+  return items;
+}
 
 const window = {
   showInformationMessage: (m, ...a) => showMessage('info', m, a), showWarningMessage: (m, ...a) => showMessage('warning', m, a), showErrorMessage: (m, ...a) => showMessage('error', m, a),
@@ -314,14 +571,24 @@ const window = {
   async showInputBox(options) { const v = await request('window/showInputBox', { prompt: options && options.prompt, value: options && options.value, placeHolder: options && options.placeHolder }); return v == null ? undefined : v; },
   async showTextDocument(arg) { const uri = arg && arg.uri ? arg.uri : arg; await request('window/openDocument', { uri: uri.toString() }); return undefined; },
   async withProgress(options, task) { const token = new CancellationTokenSource().token; return task({ report() {} }, token); },
-  activeTextEditor: undefined, visibleTextEditors: [], activeTerminal: undefined, terminals: [], state: { focused: true },
-  onDidChangeActiveTextEditor: emitters.activeEditor.event, onDidChangeVisibleTextEditors: new EventEmitter().event, onDidChangeTextEditorSelection: new EventEmitter().event,
-  onDidChangeWindowState: new EventEmitter().event, onDidOpenTerminal: new EventEmitter().event, onDidCloseTerminal: new EventEmitter().event,
-  createTerminal() { log('Extension Host', 'vscode.window.createTerminal is not supported in Ulna yet'); return { name: 'unsupported', sendText() {}, show() {}, hide() {}, dispose() {}, processId: Promise.resolve(undefined) }; },
+  get activeTextEditor() { return state.activeEditor; }, get visibleTextEditors() { return state.activeEditor ? [state.activeEditor] : []; },
+  get activeTerminal() { return [...terminals.values()].pop(); }, get terminals() { return [...terminals.values()]; }, state: { focused: true },
+  onDidChangeActiveTextEditor: emitters.activeEditor.event, onDidChangeVisibleTextEditors: new EventEmitter().event, onDidChangeTextEditorSelection: emitters.selection.event,
+  onDidChangeWindowState: new EventEmitter().event, onDidOpenTerminal: emitters.termOpen.event, onDidCloseTerminal: emitters.termClose.event, onDidChangeActiveTerminal: emitters.activeTerm.event,
+  createTerminal,
   createTextEditorDecorationType() { return { key: 'decoration', dispose() {} }; },
-  createWebviewPanel() { throw new Error('Webviews are not supported in Ulna yet'); },
-  registerTreeDataProvider() { return new Disposable(() => {}); }, createTreeView() { return { dispose() {}, onDidChangeSelection: new EventEmitter().event, onDidChangeVisibility: new EventEmitter().event, onDidExpandElement: new EventEmitter().event, onDidCollapseElement: new EventEmitter().event, reveal: async () => {}, selection: [], visible: false }; },
-  registerWebviewViewProvider() { return new Disposable(() => {}); }, registerCustomEditorProvider() { return new Disposable(() => {}); }, registerUriHandler() { return new Disposable(() => {}); },
+  createWebviewPanel,
+  tabGroups,
+  createLanguageStatusItem() { return { text: '', severity: 0, dispose() {} }; },
+  onDidChangeTextEditorVisibleRanges: new EventEmitter().event, onDidChangeTextEditorOptions: new EventEmitter().event, onDidChangeTextEditorViewColumn: new EventEmitter().event,
+  registerWebviewPanelSerializer() { return new Disposable(() => {}); },
+  registerTreeDataProvider(viewId, provider) { registerTree(viewId, provider); return new Disposable(() => treeViews.delete(viewId)); },
+  createTreeView(viewId, options) { registerTree(viewId, options.treeDataProvider); return { dispose() { treeViews.delete(viewId); }, onDidChangeSelection: new EventEmitter().event, onDidChangeVisibility: new EventEmitter().event, onDidExpandElement: new EventEmitter().event, onDidCollapseElement: new EventEmitter().event, onDidChangeCheckboxState: new EventEmitter().event, reveal: async () => {}, selection: [], visible: true, title: undefined, description: undefined, message: undefined, badge: undefined }; },
+  registerWebviewViewProvider(viewType, provider, options) { viewProviders.set(viewType, { provider, options: options && options.webviewOptions }); return new Disposable(() => viewProviders.delete(viewType)); },
+  registerCustomEditorProvider() { return new Disposable(() => {}); }, registerUriHandler() { return new Disposable(() => {}); }, registerFileDecorationProvider() { return new Disposable(() => {}); },
+  async showOpenDialog(o = {}) { const r = await request('window/showOpenDialog', { canSelectFiles: o.canSelectFiles !== false, canSelectFolders: !!o.canSelectFolders, canSelectMany: !!o.canSelectMany, title: o.title, openLabel: o.openLabel, defaultPath: o.defaultUri && o.defaultUri.fsPath }); return r ? r.map((p) => Uri.file(p)) : undefined; },
+  async showSaveDialog(o = {}) { const r = await request('window/showSaveDialog', { title: o.title, saveLabel: o.saveLabel, defaultPath: o.defaultUri && o.defaultUri.fsPath }); return r ? Uri.file(r) : undefined; },
+  async showWorkspaceFolderPick() { return workspace.workspaceFolders && workspace.workspaceFolders[0]; },
 };
 
 const workspace = {
@@ -338,14 +605,31 @@ const workspace = {
   asRelativePath(p, includeFolder) { const full = typeof p === 'string' ? p : p.fsPath; if (!state.root || !full.startsWith(state.root + '/')) return full; const rel = full.slice(state.root.length + 1); return includeFolder ? `${path.basename(state.root)}/${rel}` : rel; },
   async openTextDocument(arg) {
     const uri = typeof arg === 'string' ? Uri.file(arg) : arg && arg.scheme ? arg : arg && arg.uri;
-    if (!uri) throw new Error('Untitled documents are not supported');
+    if (!uri) return makeDocument({ uri: `untitled:Untitled-${++webviewCounter}`, languageId: (arg && arg.language) || 'plaintext', version: 1, text: (arg && arg.content) || '' });
     const open = state.documents.get(uri.toString()); if (open) return open;
     const text = fs.readFileSync(uri.fsPath, 'utf8');
     return makeDocument({ uri: uri.toString(), languageId: 'plaintext', version: 0, text });
   },
-  async findFiles() { log('Extension Host', 'vscode.workspace.findFiles is not supported in Ulna yet'); return []; },
-  async applyEdit() { log('Extension Host', 'vscode.workspace.applyEdit is not supported in Ulna yet'); return false; },
-  createFileSystemWatcher() { const e = new EventEmitter(); return { onDidCreate: e.event, onDidChange: e.event, onDidDelete: e.event, dispose() {} }; },
+  async findFiles(include, exclude, maxResults) {
+    const { base, glob } = globBase(include); if (!base) return []; const re = globToRegExp(glob);
+    const ex = exclude === null ? null : exclude === undefined ? globToRegExp('**/{.git,node_modules}/**') : globToRegExp(globBase(exclude).glob);
+    const out = [];
+    walk(base, (full, isDir) => { const rel = path.relative(base, full).split(path.sep).join('/'); if (ex && ex.test(rel + (isDir ? '/' : ''))) return isDir ? false : undefined; if (!isDir && re.test(rel)) out.push(Uri.file(full)); if (maxResults && out.length >= maxResults) return false; return undefined; }, { count: 0, max: 200000 }, new Set(ex === null ? [] : ['.git', 'node_modules']));
+    return maxResults ? out.slice(0, maxResults) : out;
+  },
+  async applyEdit(edit) { let ok = true; for (const [uri, edits] of edit.entries()) ok = (await applyEdits(uri, edits.map((e) => ({ range: e.range, text: e.newText })))) && ok; return ok; },
+  createFileSystemWatcher(pattern, ignoreCreate, ignoreChange, ignoreDelete) {
+    const created = new EventEmitter(); const changed = new EventEmitter(); const deleted = new EventEmitter();
+    const { base, glob } = globBase(pattern); const re = globToRegExp(glob); let watcher;
+    try {
+      if (base) watcher = fs.watch(base, { recursive: true }, (event, name) => {
+        if (!name) return; const rel = String(name).split(path.sep).join('/'); if (!re.test(rel) || /(^|\/)(\.git|node_modules)\//.test(rel)) return;
+        const full = path.join(base, name); const uri = Uri.file(full); const exists = fs.existsSync(full);
+        if (event === 'rename') { if (exists && !ignoreCreate) created.fire(uri); else if (!exists && !ignoreDelete) deleted.fire(uri); } else if (!ignoreChange) changed.fire(uri);
+      });
+    } catch (e) { log('Extension Host', `File watcher failed: ${e.message}`); }
+    return { onDidCreate: created.event, onDidChange: changed.event, onDidDelete: deleted.event, ignoreCreateEvents: !!ignoreCreate, ignoreChangeEvents: !!ignoreChange, ignoreDeleteEvents: !!ignoreDelete, dispose() { if (watcher) watcher.close(); } };
+  },
   registerTextDocumentContentProvider() { return new Disposable(() => {}); }, registerFileSystemProvider() { return new Disposable(() => {}); }, registerTaskProvider() { return new Disposable(() => {}); },
   fs: {
     readFile: async (u) => new Uint8Array(fs.readFileSync(u.fsPath)), writeFile: async (u, c) => fs.writeFileSync(u.fsPath, c),
@@ -359,6 +643,7 @@ const workspace = {
 const languages = {
   registerCompletionItemProvider(selector, provider, ...triggers) { const entry = { selector, provider, triggers }; providers.completion.push(entry); return new Disposable(() => { providers.completion = providers.completion.filter((e) => e !== entry); }); },
   registerHoverProvider(selector, provider) { const entry = { selector, provider }; providers.hover.push(entry); return new Disposable(() => { providers.hover = providers.hover.filter((e) => e !== entry); }); },
+  registerDocumentFormattingEditProvider(selector, provider) { const entry = { selector, provider }; providers.format.push(entry); return new Disposable(() => { providers.format = providers.format.filter((e) => e !== entry); }); },
   registerDefinitionProvider(selector, provider) { const entry = { selector, provider }; providers.definition.push(entry); return new Disposable(() => { providers.definition = providers.definition.filter((e) => e !== entry); }); },
   createDiagnosticCollection(name = 'default') {
     const store = new Map();
@@ -377,7 +662,7 @@ const languages = {
   onDidChangeDiagnostics: new EventEmitter().event,
 };
 // Every other register*Provider just records nothing and returns a Disposable.
-for (const name of ['registerCodeActionsProvider', 'registerCodeLensProvider', 'registerDocumentFormattingEditProvider', 'registerDocumentRangeFormattingEditProvider', 'registerOnTypeFormattingEditProvider', 'registerRenameProvider', 'registerDocumentSymbolProvider', 'registerWorkspaceSymbolProvider', 'registerReferenceProvider', 'registerImplementationProvider', 'registerTypeDefinitionProvider', 'registerDeclarationProvider', 'registerDocumentHighlightProvider', 'registerDocumentLinkProvider', 'registerColorProvider', 'registerFoldingRangeProvider', 'registerSelectionRangeProvider', 'registerSignatureHelpProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider', 'registerDocumentSemanticTokensProvider', 'registerDocumentRangeSemanticTokensProvider', 'registerLinkedEditingRangeProvider', 'registerEvaluatableExpressionProvider', 'registerInlineValuesProvider', 'registerCallHierarchyProvider', 'registerTypeHierarchyProvider', 'registerDocumentDropEditProvider']) {
+for (const name of ['registerCodeActionsProvider', 'registerCodeLensProvider', 'registerDocumentRangeFormattingEditProvider', 'registerOnTypeFormattingEditProvider', 'registerRenameProvider', 'registerDocumentSymbolProvider', 'registerWorkspaceSymbolProvider', 'registerReferenceProvider', 'registerImplementationProvider', 'registerTypeDefinitionProvider', 'registerDeclarationProvider', 'registerDocumentHighlightProvider', 'registerDocumentLinkProvider', 'registerColorProvider', 'registerFoldingRangeProvider', 'registerSelectionRangeProvider', 'registerSignatureHelpProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider', 'registerDocumentSemanticTokensProvider', 'registerDocumentRangeSemanticTokensProvider', 'registerLinkedEditingRangeProvider', 'registerEvaluatableExpressionProvider', 'registerInlineValuesProvider', 'registerCallHierarchyProvider', 'registerTypeHierarchyProvider', 'registerDocumentDropEditProvider']) {
   languages[name] = () => new Disposable(() => {});
 }
 
@@ -397,6 +682,8 @@ const env = {
   appName: 'Ulna', appRoot: '', appHost: 'desktop', language: 'en', uriScheme: 'ulna', machineId: crypto.createHash('sha1').update(os.hostname()).digest('hex'),
   sessionId: crypto.randomUUID(), shell: process.env.SHELL || '/bin/zsh', uiKind: UIKind.Desktop, isTelemetryEnabled: false, isNewAppInstall: false, remoteName: undefined,
   onDidChangeTelemetryEnabled: new EventEmitter().event,
+  createTelemetryLogger() { return { logUsage() {}, logError() {}, dispose() {}, onDidChangeEnableStates: new EventEmitter().event, isUsageEnabled: false, isErrorsEnabled: false }; },
+  logLevel: 3, onDidChangeLogLevel: new EventEmitter().event,
   clipboard: { readText: async () => request('env/clipboardRead', {}), writeText: async (t) => request('env/clipboardWrite', { text: String(t) }) },
   openExternal: async (uri) => request('env/openExternal', { url: uri.toString() }).then(() => true),
   asExternalUri: async (u) => u,
@@ -408,9 +695,114 @@ const extensionsApi = {
   onDidChange: emitters.extensions.event,
 };
 
+
+// ---------------------------------------------------------------- more API surface (enums and small classes)
+const LanguageStatusSeverity = { Information: 0, Warning: 1, Error: 2 };
+const TestRunProfileKind = { Run: 1, Debug: 2, Coverage: 3 };
+const EnvironmentVariableMutatorType = { Replace: 1, Append: 2, Prepend: 3 };
+const LogLevel = enumOf(['Off', 'Trace', 'Debug', 'Info', 'Warning', 'Error']);
+const ColorThemeKind = { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 };
+const OverviewRulerLane = { Left: 1, Center: 2, Right: 4, Full: 7 };
+const DecorationRangeBehavior = enumOf(['OpenOpen', 'ClosedClosed', 'OpenClosed', 'ClosedOpen']);
+const TextEditorRevealType = enumOf(['Default', 'InCenter', 'InCenterIfOutsideViewport', 'AtTop']);
+const TextEditorSelectionChangeKind = { Keyboard: 1, Mouse: 2, Command: 3 };
+const TextEditorCursorStyle = enumOf(['Line', 'Block', 'Underline', 'LineThin', 'BlockOutline', 'UnderlineThin'], 1);
+const TextEditorLineNumbersStyle = enumOf(['Off', 'On', 'Relative']);
+const NotebookCellKind = { Markup: 1, Code: 2 };
+const QuickPickItemKind = { Separator: -1, Default: 0 };
+const TerminalExitReason = enumOf(['Unknown', 'Shutdown', 'Process', 'User', 'Extension']);
+const TreeItemCheckboxState = { Unchecked: 0, Checked: 1 };
+const InputBoxValidationSeverity = { Info: 1, Warning: 2, Error: 3 };
+const FileChangeType = { Changed: 1, Created: 2, Deleted: 3 };
+const DiagnosticTag = { Unnecessary: 1, Deprecated: 2 };
+const CompletionItemTag = { Deprecated: 1 };
+const SymbolTag = { Deprecated: 1 };
+const InlayHintKind = { Type: 1, Parameter: 2 };
+const FoldingRangeKind = { Comment: 1, Imports: 2, Region: 3 };
+const TextDocumentChangeReason = { Undo: 1, Redo: 2 };
+const CommentThreadCollapsibleState = { Collapsed: 0, Expanded: 1 };
+const TaskScope = { Global: 1, Workspace: 2 };
+const TaskRevealKind = { Always: 1, Silent: 2, Never: 3 };
+const TaskPanelKind = { Shared: 1, Dedicated: 2, New: 3 };
+const ExtensionKind = { UI: 1, Workspace: 2 };
+const DebugConfigurationProviderTriggerKind = { Initial: 1, Dynamic: 2 };
+const SignatureHelpTriggerKind = { Invoke: 1, TriggerCharacter: 2, ContentChange: 3 };
+const CodeActionTriggerKind = { Invoke: 1, Automatic: 2 };
+const TextDocumentSaveReasonDefault = { Manual: 1, AfterDelay: 2, FocusOut: 3 };
+const ChatResultFeedbackKind = { Unhelpful: 0, Helpful: 1 };
+class CancellationError extends Error { constructor() { super('Canceled'); this.name = 'Canceled'; } }
+class DocumentSymbol { constructor(name, detail, kind, range, selectionRange) { Object.assign(this, { name, detail, kind, range, selectionRange, children: [] }); } }
+class Color { constructor(red, green, blue, alpha) { Object.assign(this, { red, green, blue, alpha }); } }
+class ColorInformation { constructor(range, color) { this.range = range; this.color = color; } }
+class ColorPresentation { constructor(label) { this.label = label; } }
+class FoldingRange { constructor(start, end, kind) { Object.assign(this, { start, end, kind }); } }
+class CodeLens { constructor(range, command) { this.range = range; this.command = command; this.isResolved = !!command; } }
+class SelectionRange { constructor(range, parent) { this.range = range; this.parent = parent; } }
+class DocumentHighlight { constructor(range, kind) { this.range = range; this.kind = kind; } }
+class DiagnosticRelatedInformation { constructor(location, message) { this.location = location; this.message = message; } }
+class InlayHint { constructor(position, label, kind) { Object.assign(this, { position, label, kind }); } }
+class InlayHintLabelPart { constructor(value) { this.value = value; } }
+class SemanticTokensLegend { constructor(tokenTypes, tokenModifiers = []) { this.tokenTypes = tokenTypes; this.tokenModifiers = tokenModifiers; } }
+class SemanticTokens { constructor(data, resultId) { this.data = data; this.resultId = resultId; } }
+class SemanticTokensBuilder { constructor() { this.data = []; } push(...a) { this.data.push(...a); } build() { return new SemanticTokens(Uint32Array.from(this.data)); } }
+class FileDecoration { constructor(badge, tooltip, color) { Object.assign(this, { badge, tooltip, color }); } }
+class CodeActionKind {
+  constructor(value) { this.value = value; }
+  append(part) { return new CodeActionKind(this.value ? `${this.value}.${part}` : part); }
+  contains(other) { return other.value === this.value || other.value.startsWith(this.value + '.'); }
+  intersects(other) { return this.contains(other) || other.contains(this); }
+  isEqual(other) { return other.value === this.value; }
+}
+Object.assign(CodeActionKind, { Empty: new CodeActionKind(''), QuickFix: new CodeActionKind('quickfix'), Refactor: new CodeActionKind('refactor'), RefactorExtract: new CodeActionKind('refactor.extract'),
+  RefactorInline: new CodeActionKind('refactor.inline'), RefactorRewrite: new CodeActionKind('refactor.rewrite'), Source: new CodeActionKind('source'),
+  SourceOrganizeImports: new CodeActionKind('source.organizeImports'), SourceFixAll: new CodeActionKind('source.fixAll'), Notebook: new CodeActionKind('notebook') });
+class ShellExecution { constructor(command, args, options) { Object.assign(this, { command, args, options }); } }
+class ProcessExecution { constructor(process, args, options) { Object.assign(this, { process, args, options }); } }
+class CustomExecution { constructor(callback) { this.callback = callback; } }
+class Task { constructor(definition, scope, name, source, execution) { Object.assign(this, { definition, scope, name, source, execution }); } }
+class NotebookCellOutputItem {
+  constructor(data, mime) { this.data = data; this.mime = mime; }
+  static error(e) { return new NotebookCellOutputItem(Buffer.from(JSON.stringify({ name: e && e.name, message: e && e.message, stack: e && e.stack })), 'application/vnd.code.notebook.error'); }
+  static text(v, mime = 'text/plain') { return new NotebookCellOutputItem(Buffer.from(v), mime); }
+  static json(v, mime = 'application/json') { return new NotebookCellOutputItem(Buffer.from(JSON.stringify(v)), mime); }
+  static stdout(v) { return NotebookCellOutputItem.text(v, 'application/vnd.code.notebook.stdout'); }
+  static stderr(v) { return NotebookCellOutputItem.text(v, 'application/vnd.code.notebook.stderr'); }
+}
+class NotebookCellOutput { constructor(items, metadata) { this.items = items; this.metadata = metadata; } }
+class NotebookCellData { constructor(kind, value, languageId) { Object.assign(this, { kind, value, languageId }); } }
+class NotebookData { constructor(cells) { this.cells = cells; } }
+class NotebookRange { constructor(start, end) { this.start = start; this.end = end; } }
+class DataTransferItem { constructor(value) { this.value = value; } async asString() { return String(this.value); } asFile() {} }
+class DataTransfer { constructor() { this._m = new Map(); } get(k) { return this._m.get(k); } set(k, v) { this._m.set(k, v); } forEach(cb) { this._m.forEach((v, k) => cb(v, k, this)); } [Symbol.iterator]() { return this._m[Symbol.iterator](); } }
+class ThemeColorPlaceholder {}
+const MORE_API_NAMES = 'TabInputNotebookDiff TabInputTextMultiDiff TabInputChat TabInputTerminal NotebookEdit NotebookCellStatusBarItem NotebookDocumentChangeEvent NotebookControllerAffinity NotebookControllerAffinity2 NotebookEditorRevealType NotebookCellExecutionState TerminalOutputAnchor TerminalCompletionItem TerminalCompletionList TerminalShellType TerminalExitStatus TerminalEditorTabInput ChatErrorLevel ChatResponseCodeblockUriPart ChatResponseCodeCitationPart ChatResponseConfirmationPart ChatResponseMarkdownWithVulnerabilitiesPart ChatResponseTextEditPart ChatResponseNotebookEditPart ChatResponseWarningPart ChatResponseMovePart ChatResponseThinkingProgressPart ChatPrepareToolInvocationPart ChatReferenceBinaryData ChatReferenceDiagnostic ChatRequest ChatResult ChatVariableLevel ChatCopyKind ChatEditingSessionActionOutcome ChatSessionStatus LanguageModelChatToolMode LanguageModelToolExtensionSource LanguageModelToolMCPSource LanguageModelToolConfirmationMessages LanguageModelChatRequestHandleOptions PreparedToolInvocation McpHttpServerDefinition McpStdioServerDefinition McpServerDefinition ToolResultAudience TestCoverageCount FileCoverage StatementCoverage BranchCoverage DeclarationCoverage TestRunRequest2 TestMessageStackFrame TestResultSnapshot TextMergeConflict SourceControlInputBoxValidationType QuickDiffProvider IssueUriRequest IssueReporterData TelemetryTrustedValue ExtensionTerminalOptions ThemeIcon2 CommentAuthorInformation CommentReaction CommentThread2 CommentingRange InteractiveWindowOptions InteractiveEditorResponseFeedbackKind AccessibilityInformation PortAttributes PortAutoForwardAction TunnelPrivacyID TimelineItem WebviewEditorTabInput StatusBarItemAlignment InlineSuggestion InlineSuggestionList InlineCompletionDisplayLocationKind InlineCompletionEndOfLifeReasonKind InlineCompletionsDisposeReasonKind InlineEdit InlineEditTriggerKind DocumentPasteEdit DocumentPasteEditKind DocumentDropEditKind DocumentDropOrPasteEditKind DocumentPasteTriggerKind DocumentPasteProviderMetadata MultiDocumentHighlight LinkedEditingRangeProvider WorkspaceFoldersChangeEvent AuthenticationGetSessionPresentationOptions AuthenticationProviderAuthenticationSessionsChangeEvent AuthenticationWwwAuthenticateRequest SecretStorage SecretStorageChangeEvent SnippetTextEdit NotebookCellOutputItem ColorTheme Event Thenable ProviderResult'.split(' ');
+const EXTRA_API_NAMES = ['TabInputTerminal', 'LanguageStatusSeverity', 'TestRunProfileKind', 'EnvironmentVariableMutatorType', 'TestResultState', 'WebviewPanel', 'ChatLocation', 'ChatRequestHandler', 'ThemeColor', 'GlobPattern', 'ShellQuoting', 'NotebookEditorRevealType', 'NotebookControllerAffinity', 'NotebookCellStatusBarAlignment', 'SnippetTextEdit', 'DocumentPasteTriggerKind', 'TerminalShellExecutionCommandLineConfidence', 'CommentThreadState', 'CommentThreadApplicability', 'DebugConsoleMode', 'ExternalUriOpenerPriority', 'LanguageModelChatToolMode', 'LanguageModelPromptTsxPart', 'LanguageModelDataPart', 'ChatToolInvocationPart', 'ChatResponseFileTreePart', 'ChatResponseAnchorPart', 'ChatResponseProgressPart', 'ChatResponseReferencePart', 'ChatResponseCommandButtonPart', 'ChatCompletionItem', 'CodeActionTriggerKind', 'DocumentSymbol', 'Breakpoint', 'DebugStackFrame', 'DebugThread', 'EvaluatableExpression', 'LinkedEditingRanges', 'RenameLocation', 'SignatureHelp', 'SignatureInformation', 'ParameterInformation', 'SignatureHelpTriggerKind', 'CallHierarchyIncomingCall', 'CallHierarchyOutgoingCall', 'TypeHierarchyItem', 'WorkspaceSymbol', 'TextEditorEdit', 'MarkdownString', 'TestItem', 'LogLevel', 'ColorThemeKind', 'OverviewRulerLane', 'DecorationRangeBehavior', 'TextEditorRevealType', 'TextEditorSelectionChangeKind', 'TextEditorCursorStyle',
+  'TextEditorLineNumbersStyle', 'NotebookCellKind', 'QuickPickItemKind', 'TerminalExitReason', 'TreeItemCheckboxState', 'InputBoxValidationSeverity', 'FileChangeType', 'DiagnosticTag',
+  'CompletionItemTag', 'SymbolTag', 'InlayHintKind', 'FoldingRangeKind', 'TextDocumentChangeReason', 'CommentThreadCollapsibleState', 'TaskScope', 'TaskRevealKind', 'TaskPanelKind',
+  'ExtensionKind', 'DebugConfigurationProviderTriggerKind', 'SignatureHelpTriggerKind', 'CodeActionTriggerKind', 'CancellationError', 'DocumentSymbol', 'Color', 'ColorInformation',
+  'ColorPresentation', 'FoldingRange', 'CodeLens', 'SelectionRange', 'DocumentHighlight', 'DiagnosticRelatedInformation', 'InlayHint', 'InlayHintLabelPart', 'SemanticTokensLegend',
+  'SemanticTokens', 'SemanticTokensBuilder', 'FileDecoration', 'CodeActionKind', 'ShellExecution', 'ProcessExecution', 'CustomExecution', 'Task', 'NotebookCellOutputItem', 'NotebookCellOutput',
+  'NotebookCellData', 'NotebookData', 'NotebookRange', 'DataTransferItem', 'DataTransfer', 'CancellationToken', 'CallHierarchyItem', 'TypeHierarchyItem', 'DebugAdapterExecutable',
+  'DebugAdapterServer', 'DebugAdapterInlineImplementation', 'DebugAdapterNamedPipeServer', 'EvaluatableExpression', 'InlineValueText', 'InlineValueVariableLookup', 'InlineValueEvaluatableExpression',
+  'InlineCompletionItem', 'InlineCompletionList', 'InlineCompletionTriggerKind', 'LanguageModelChatMessage', 'LanguageModelTextPart', 'LanguageModelToolCallPart', 'LanguageModelToolResultPart',
+  'LanguageModelToolResult', 'LanguageModelError', 'LanguageModelChatMessageRole', 'ChatRequestTurn', 'ChatResponseTurn', 'ChatResponseMarkdownPart', 'ChatResultFeedbackKind',
+  'TerminalLink', 'TerminalProfile', 'TerminalLocation', 'ThemeColor', 'ThemeIcon', 'TabInputText', 'TabInputTextDiff', 'TabInputCustom', 'TabInputWebview', 'TabInputNotebook', 'TestRunProfileKind',
+  'TestMessage', 'TestTag', 'TestRunRequest', 'FunctionBreakpoint', 'SourceBreakpoint', 'Breakpoint', 'DocumentDropEdit', 'DocumentPasteEdit', 'EnvironmentVariableMutatorType', 'CommentMode',
+  'AuthenticationSession', 'ProgressLocation', 'ExtensionMode', 'Location', 'DocumentLink', 'CodeAction', 'SymbolInformation', 'RelativePattern', 'SnippetString', 'FileSystemError',
+  'TextEdit', 'WorkspaceEdit', 'CompletionItem', 'CompletionList', 'Hover', 'MarkdownString', 'Diagnostic', 'Disposable', 'EventEmitter', 'Position', 'Range', 'Selection', 'Uri', 'TreeItem',
+  'TreeItemCollapsibleState', 'CancellationTokenSource', 'DiagnosticSeverity', 'CompletionItemKind', 'SymbolKind', 'StatusBarAlignment', 'ConfigurationTarget', 'ViewColumn', 'EndOfLine',
+  'FileType', 'UIKind', 'TextDocumentSaveReason', 'CompletionTriggerKind', 'FileSystemProvider', 'Event'];
+
 const vscode = {
+  LogLevel, ColorThemeKind, OverviewRulerLane, DecorationRangeBehavior, TextEditorRevealType, TextEditorSelectionChangeKind, TextEditorCursorStyle, TextEditorLineNumbersStyle,
+  NotebookCellKind, QuickPickItemKind, TerminalExitReason, TreeItemCheckboxState, InputBoxValidationSeverity, FileChangeType, DiagnosticTag, CompletionItemTag, SymbolTag, InlayHintKind,
+  FoldingRangeKind, TextDocumentChangeReason, CommentThreadCollapsibleState, TaskScope, TaskRevealKind, TaskPanelKind, ExtensionKind, DebugConfigurationProviderTriggerKind,
+  SignatureHelpTriggerKind, CodeActionTriggerKind, CancellationError, DocumentSymbol, Color, ColorInformation, ColorPresentation, FoldingRange, CodeLens, SelectionRange, DocumentHighlight,
+  DiagnosticRelatedInformation, InlayHint, InlayHintLabelPart, SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder, FileDecoration, CodeActionKind, ShellExecution, ProcessExecution,
+  CustomExecution, Task, NotebookCellOutputItem, NotebookCellOutput, NotebookCellData, NotebookData, NotebookRange, DataTransferItem, DataTransfer, ChatResultFeedbackKind,
+  TabInputTextDiff, TabInputCustom, TabInputWebview, TabInputNotebook, TabInputTerminal, LanguageStatusSeverity, TestRunProfileKind, EnvironmentVariableMutatorType,
   version: '1.96.0',
-  Disposable, EventEmitter, Uri, Position, Range, Selection, Location, MarkdownString, Hover, ThemeColor, ThemeIcon, TextEdit, CompletionItem, CompletionList, Diagnostic,
+  TreeItem, TreeItemCollapsibleState, TabInputText, Disposable, EventEmitter, Uri, Position, Range, Selection, Location, MarkdownString, Hover, ThemeColor, ThemeIcon, TextEdit, CompletionItem, CompletionList, Diagnostic,
   CancellationTokenSource, WorkspaceEdit, RelativePattern, SnippetString, CodeAction, DocumentLink, SymbolInformation, FileSystemError,
   DiagnosticSeverity, CompletionItemKind, SymbolKind, StatusBarAlignment, ConfigurationTarget, ViewColumn, ProgressLocation, EndOfLine, FileType, ExtensionMode, UIKind, TextDocumentSaveReason, CompletionTriggerKind,
   commands, window, workspace, languages, env, extensions: extensionsApi,
@@ -418,8 +810,63 @@ const vscode = {
   comments: stubNamespace('comments'), notebooks: stubNamespace('notebooks'), l10n: { t: (m, ...a) => (typeof m === 'string' ? m.replace(/\{(\d+)\}/g, (_, i) => a[i]) : m.message) },
   lm: stubNamespace('lm'), chat: stubNamespace('chat'),
 };
+vscode.default = vscode;
+for (const n of MORE_API_NAMES) if (!(n in vscode)) vscode[n] = stubClass();
+const reportedMissing = new Set();
+function facade(label, target) {
+  return new Proxy(target, {
+    get(t, prop, receiver) {
+      if (prop in t || typeof prop === 'symbol' || prop === 'then' || prop === 'toJSON' || prop === '__esModule') return Reflect.get(t, prop, receiver);
+      const key = `${label}.${String(prop)}`;
+      if (!reportedMissing.has(key)) { reportedMissing.add(key); log('Extension Host', `vscode.${key} is not implemented in Ulna (using an inert stub)`); }
+      if (/^on[A-Z]/.test(prop)) return () => new Disposable(() => {});
+      const stub = stubClass(); t[prop] = stub; return stub;
+    },
+  });
+}
+for (const name of ['window', 'workspace', 'languages', 'env', 'commands', 'extensions']) vscode[name] = facade(name, vscode[name]);
+const reportedMissingTop = new Set();
+// Anything an extension asks for that Ulna doesn't implement becomes an inert, class-shaped stub, so that
+// `class X extends vscode.Foo` or `vscode.Bar.baz` doesn't take the whole extension down at load time.
+const vscodeFacade = new Proxy(vscode, {
+  get(target, prop, receiver) {
+    if (prop in target || typeof prop === 'symbol' || prop === 'then' || prop === '__esModule' || prop === 'toJSON') return Reflect.get(target, prop, receiver);
+    if (!reportedMissing.has(prop)) { reportedMissing.add(prop); log('Extension Host', `vscode.${String(prop)} is not implemented in Ulna (using an inert stub)`); }
+    const stub = stubClass(); target[prop] = stub; return stub;
+  },
+  has(target, prop) { return prop in target; },
+});
+globalThis.__ulnaVscode = vscodeFacade;
+globalThis.__ulnaStub = () => stubClass();
+const esmNames = new Set();
+function scanVscodeImports(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(/import\s*(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*['"]vscode['"]/g)) for (const part of m[1].split(',')) { const n = part.trim().split(/\s+as\s+/)[0].trim(); if (n) esmNames.add(n); }
+  } catch (_) { /* unreadable: fall back to the static list */ }
+}
 const originalLoad = Module._load;
-Module._load = function (request_, parent, isMain) { return request_ === 'vscode' ? vscode : originalLoad.call(this, request_, parent, isMain); };
+Module._load = function (request_, parent, isMain) { return request_ === 'vscode' ? vscodeFacade : originalLoad.call(this, request_, parent, isMain); };
+// ES-module extensions: `import ... from 'vscode'` is served by a loader hook that re-exports the facade.
+(function installEsmHook() {
+  try {
+    const buildSource = () => {
+      const names = [...new Set([...Object.keys(vscode), ...EXTRA_API_NAMES, ...esmNames])].filter((n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default');
+      return `const v = globalThis.__ulnaVscode; const q = (n) => (n in v ? v[n] : globalThis.__ulnaStub()); export default v;\n${names.map((n) => `export const ${n} = q('${n}');`).join('\n')}`;
+    };
+    const source = buildSource();
+    if (typeof Module.registerHooks === 'function') {
+      Module.registerHooks({
+        resolve(specifier, context, next) { return specifier === 'vscode' ? { url: 'ulna:vscode', shortCircuit: true } : next(specifier, context); },
+        load(url, context, next) { return url === 'ulna:vscode' ? { format: 'module', source: buildSource(), shortCircuit: true } : next(url, context); },
+      });
+    } else if (typeof Module.register === 'function') {
+      const hooks = `export async function resolve(s, c, n) { return s === 'vscode' ? { url: 'ulna:vscode', shortCircuit: true } : n(s, c); }\n`
+        + `export async function load(u, c, n) { return u === 'ulna:vscode' ? { format: 'module', source: ${JSON.stringify(source)}, shortCircuit: true } : n(u, c); }`;
+      Module.register('data:text/javascript,' + encodeURIComponent(hooks));
+    }
+  } catch (e) { log('Extension Host', `ES module hook unavailable: ${e.message}`); }
+})();
 
 // ---------------------------------------------------------------- extensions
 function memento(file) {
@@ -429,6 +876,24 @@ function memento(file) {
     update: async (k, v) => { if (v === undefined) delete data[k]; else data[k] = v; try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); } catch (e) { log('Extension Host', `state save failed: ${e.message}`); } },
     setKeysForSync() {},
   };
+}
+
+
+// Bundlers (esbuild's __toESM) copy the module's own property names once, so every name an extension uses
+// has to exist up front. Scan the extension's code for `<alias>.Name` where alias is bound to require("vscode").
+function predefineVscodeNames(dir, entry) {
+  const files = [entry];
+  walk(dir, (full, isDir) => { if (!isDir && /\.(c|m)?js$/.test(full) && full !== entry && files.length < 300) files.push(full); return undefined; }, { count: 0, max: 5000 });
+  for (const file of files) {
+    let text; try { if (fs.statSync(file).size > 12 * 1024 * 1024) continue; text = fs.readFileSync(file, 'utf8'); } catch (_) { continue; }
+    const aliases = new Set(['vscode']);
+    for (const m of text.matchAll(/([A-Za-z_$][\w$]*)\s*=\s*(?:[A-Za-z_$][\w$.]*\()?\s*require\(\s*["']vscode["']\s*\)/g)) aliases.add(m[1]);
+    for (const m of text.matchAll(/import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from\s*["']vscode["']/g)) aliases.add(m[1]);
+    for (const alias of aliases) {
+      const re = new RegExp(`(?<![\\w$.])${alias.replace(/\$/g, '\\$')}\\s*\\.\\s*([A-Z][A-Za-z0-9_]*)`, 'g');
+      for (const m of text.matchAll(re)) if (!(m[1] in vscode)) { vscode[m[1]] = stubClass(); esmNames.add(m[1]); }
+    }
+  }
 }
 
 function loadExtensions(root) {
@@ -463,7 +928,14 @@ async function activate(ext) {
       for (const dep of ext.packageJSON.extensionDependencies || []) { const d = state.extensions.find((x) => x.id.toLowerCase() === dep.toLowerCase()); if (d) await activate(d); }
       if (!ext.packageJSON.main) { ext.state = 'active'; report(ext, 'active', 'No code (contributions only)'); return; }
       const entry = path.join(ext.dir, ext.packageJSON.main);
-      const mod = require(entry);
+      let mod;
+      scanVscodeImports(entry);
+      predefineVscodeNames(ext.dir, entry);
+      try { mod = require(entry); } catch (error) {
+        if (error && (error.code === 'ERR_REQUIRE_ESM' || error.code === 'ERR_REQUIRE_ASYNC_MODULE' || /Cannot use import statement|Unexpected token 'export'/.test(String(error.message)))) {
+          mod = await import(url.pathToFileURL(entry).href);
+        } else throw error;
+      }
       const storage = path.join(state.dataRoot, ext.id);
       const workspaceKey = crypto.createHash('sha1').update(state.root || 'none').digest('hex').slice(0, 16);
       const secretStore = new Map();
@@ -480,7 +952,7 @@ async function activate(ext) {
       if (mod && typeof mod.activate === 'function') {
         ext.exports = await Promise.race([Promise.resolve(mod.activate(context)), new Promise((_, rej) => setTimeout(() => rej(new Error('activate() took longer than 30 seconds')), 30000))]);
       }
-      ext.state = 'active'; report(ext, 'active');
+      ext.state = 'active'; report(ext, 'active'); scheduleViewsUpdate();
     } catch (error) {
       ext.state = 'failed'; report(ext, 'failed', String(error && error.message || error));
       log('Extension Host', `Activation of ${ext.id} failed: ${error && error.stack || error}`);
@@ -490,10 +962,16 @@ async function activate(ext) {
 }
 
 async function activateByEvent(event) {
-  await Promise.all(state.extensions.filter((e) => e.state === 'inactive' && (e.events.has(event) || (event.startsWith('onCommand:') && e.events.has('*') && false))).map(activate));
+  await Promise.all(state.extensions.filter((e) => e.state === 'inactive' && e.events.has(event)).map(activate));
 }
 function workspaceContains(ext) {
-  return [...ext.events].filter((e) => e.startsWith('workspaceContains:')).some((e) => { const p = e.slice('workspaceContains:'.length); if (!state.root || /[*?{[]/.test(p)) return false; return fs.existsSync(path.join(state.root, p)); });
+  return [...ext.events].filter((e) => e.startsWith('workspaceContains:')).some((e) => {
+    const p = e.slice('workspaceContains:'.length); if (!state.root) return false;
+    if (!/[*?{[]/.test(p)) return fs.existsSync(path.join(state.root, p));
+    const re = globToRegExp(p); let found = false;
+    walk(state.root, (full, isDir) => { if (found) return false; if (re.test(path.relative(state.root, full).split(path.sep).join('/'))) { found = true; return false; } return undefined; }, { count: 0, max: 20000 });
+    return found;
+  });
 }
 
 // ---------------------------------------------------------------- RPC handlers (app -> host)
@@ -507,14 +985,15 @@ const handlers = {
       commands: ((e.packageJSON.contributes || {}).commands || []).map((c) => ({ command: c.command, title: typeof c.title === 'string' ? c.title : (c.title && c.title.value) || c.command, category: typeof c.category === 'string' ? c.category : undefined })),
     }));
     // Startup activation happens after the reply, so a slow extension never delays the app.
+    scheduleViewsUpdate();
     setImmediate(async () => {
-      for (const ext of state.extensions) { if (ext.events.has('*') || ext.events.has('onStartupFinished') || workspaceContains(ext)) await activate(ext); }
+      await Promise.allSettled(state.extensions.filter((ext) => ext.events.has('*') || ext.events.has('onStartupFinished') || workspaceContains(ext)).map((ext) => activate(ext)));
     });
     return { extensions: summary, nodeVersion: process.version };
   },
   async 'documents/open'(p) {
     const doc = makeDocument(p); state.documents.set(doc.uri.toString(), doc);
-    await activateByEvent(`onLanguage:${p.languageId}`); emitters.openDoc.fire(doc);
+    await activateByEvent(`onLanguage:${p.languageId}`); emitters.openDoc.fire(doc); fireTabs([makeTab(doc)]);
   },
   async 'documents/change'(p) {
     const doc = documentFor(p.uri); if (!doc) return;
@@ -522,7 +1001,7 @@ const handlers = {
     emitters.changeDoc.fire({ document: doc, contentChanges: [{ range: new Range(0, 0, 0, 0), rangeOffset: 0, rangeLength: 0, text: p.text }], reason: undefined });
   },
   async 'documents/save'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isDirty = false; if (typeof p.text === 'string') { doc._text = p.text; doc._lines = null; } emitters.saveDoc.fire(doc); },
-  async 'documents/close'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isClosed = true; state.documents.delete(doc.uri.toString()); emitters.closeDoc.fire(doc); },
+  async 'documents/close'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isClosed = true; const tab = makeTab(doc); state.documents.delete(doc.uri.toString()); emitters.closeDoc.fire(doc); fireTabs([], [tab]); },
   async 'configuration/changed'(p) { state.settings = p.settings || {}; emitters.config.fire({ affectsConfiguration: () => true }); },
   async 'commands/execute'(p) {
     if (!commandsMap.has(p.command)) await activateByEvent(`onCommand:${p.command}`);
@@ -556,6 +1035,35 @@ const handlers = {
       } catch (e) { log('Extension Host', `Hover provider failed: ${e.stack || e}`); }
     }
     return { contents };
+  },
+  async 'webview/message'(p) { const w = webviews.get(p.id); if (w) w.webview._messages.fire(p.message); },
+  async 'webview/disposed'(p) { const w = webviews.get(p.id); if (w) { w.disposed = true; webviews.delete(p.id); resolvedViews.delete(w.viewType); w.dispose.fire(); } },
+  async 'webview/visible'(p) { const w = webviews.get(p.id); if (!w) return; w.visible = !!p.visible; if (w.panel) { w.panel.visible = w.visible; w.panel.active = w.visible; w.viewState.fire({ webviewPanel: w.panel }); } else w.viewState.fire(); },
+  async 'views/resolve'(p) { const id = await resolveView(p.viewType); return { id }; },
+  async 'views/list'() { return { containers: computeContainers() }; },
+  async 'terminal/closed'(p) { const t = terminals.get(p.id); if (t) { terminals.delete(p.id); emitters.termClose.fire(t); } },
+  async 'editor/state'(p) {
+    const doc = p.uri ? documentFor(p.uri) : undefined; const prev = state.activeEditor;
+    if (!doc) { if (prev) { state.activeEditor = undefined; emitters.activeEditor.fire(undefined); } return; }
+    const selections = (p.selections || []).map(toSelection); if (!selections.length) selections.push(new Selection(0, 0, 0, 0));
+    if (prev && prev.document === doc) { prev.selections = selections; emitters.selection.fire({ textEditor: prev, selections, kind: 1 }); return; }
+    state.activeEditor = makeEditor(doc, selections); emitters.activeEditor.fire(state.activeEditor); fireTabs([], [], [makeTab(doc)]);
+  },
+  async 'tree/children'(p) { return { items: await treeChildren(p.viewId, p.element) }; },
+  async 'tree/invoke'(p) {
+    const tree = treeViews.get(p.viewId); if (!tree) return; const element = tree.handles.get(p.handle); const item = await tree.provider.getTreeItem(element);
+    if (item && item.command) await commands.executeCommand(item.command.command, ...(item.command.arguments || []));
+  },
+  async 'languages/provideFormatting'(p) {
+    const doc = documentFor(p.uri); if (!doc) return { edits: [] };
+    for (const { selector, provider } of providers.format) {
+      if (!selectorScore(selector, doc)) continue;
+      try {
+        const edits = await provider.provideDocumentFormattingEdits(doc, { tabSize: p.tabSize || 4, insertSpaces: p.insertSpaces !== false }, new CancellationTokenSource().token);
+        if (edits && edits.length) return { edits: edits.map((e) => ({ range: { start: { line: e.range.start.line, character: e.range.start.character }, end: { line: e.range.end.line, character: e.range.end.character } }, text: e.newText })) };
+      } catch (e) { log('Extension Host', `Formatting provider failed: ${e.stack || e}`); }
+    }
+    return { edits: [] };
   },
   async shutdown() { await shutdown(); },
 };

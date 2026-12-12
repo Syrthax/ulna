@@ -33,6 +33,8 @@ struct WorkspaceWindow: View {
             }
         }
         .onChange(of: workspace.rootURL) { _, url in rootPath = url?.path ?? "" }
+        .onChange(of: workspace.activeDocument?.id) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
+        .onChange(of: workspace.activeDocument?.cursor) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             workspace.checkExternalChanges()
             Task { await workspace.git.refresh() }
@@ -73,6 +75,12 @@ struct WorkspaceWindow: View {
             case .git: GitSidebarView(workspace: workspace, git: workspace.git)
             case .extensions: ExtensionsSidebarView(model: ExtensionsModel.shared, workspace: workspace)
             case .debug: DebugSidebarView(workspace: workspace, host: workspace.extensionHost)
+            case .container:
+                if let container = workspace.extensionHost.containers.first(where: { $0.id == workspace.containerID }) {
+                    ExtensionContainerView(container: container, host: workspace.extensionHost).id(container.id)
+                } else {
+                    ContentUnavailableView("Not Available", systemImage: "puzzlepiece.extension", description: Text("This extension view isn’t available right now."))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,7 +129,9 @@ struct WorkspaceWindow: View {
     }
 
     @ViewBuilder private var editorArea: some View {
-        if let item = workspace.extensionDetail {
+        if let panel = workspace.extensionHost.activePanel {
+            WebviewPanelView(controller: panel, host: workspace.extensionHost).id(panel.id)
+        } else if let item = workspace.extensionDetail {
             ExtensionDetailView(item: item, model: ExtensionsModel.shared) { workspace.extensionDetail = nil }
                 .id(item.id)
         } else if workspace.rootURL == nil && workspace.documents.isEmpty {
@@ -155,6 +165,7 @@ struct WorkspaceWindow: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ExtensionToolbarItems(workspace: workspace)
         if let document = workspace.activeDocument, document.isPreviewable {
             ToolbarItem(placement: .primaryAction) {
                 Picker("View", selection: Bindable(document).viewMode) {

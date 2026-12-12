@@ -38,9 +38,9 @@ final class TerminalPanelModel {
     var active: TerminalSession? { sessions.first { $0.id == activeID } ?? sessions.last }
 
     /// Opens a new shell in `directory` and shows it.
-    func newTerminal(in directory: URL?) {
+    func newTerminal(in directory: URL?, title: String? = nil) {
         counter += 1
-        let session = TerminalSession(directory: directory, number: counter)
+        let session = TerminalSession(directory: directory, number: counter, title: title)
         session.onExit = { [weak self] session in self?.remove(session) }
         sessions.append(session)
         activeID = session.id

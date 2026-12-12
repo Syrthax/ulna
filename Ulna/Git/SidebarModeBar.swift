@@ -2,6 +2,8 @@ import SwiftUI
 
 enum SidebarMode: String, CaseIterable, Identifiable {
     case files, git, extensions, debug
+    /// An extension's own sidebar container (chosen from the toolbar, not the bar below).
+    case container
     var id: String { rawValue }
 
     var title: String {
@@ -10,6 +12,7 @@ enum SidebarMode: String, CaseIterable, Identifiable {
         case .git: "Source Control"
         case .extensions: "Extensions"
         case .debug: "Run & Debug"
+        case .container: "Extension"
         }
     }
 }

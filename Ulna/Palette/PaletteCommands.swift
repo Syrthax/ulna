@@ -22,6 +22,7 @@ enum PaletteCommands {
             PaletteCommand(id: "view.extensions", title: "Extensions: Show Marketplace", symbol: "puzzlepiece.extension", shortcut: "⇧⌘X"),
             PaletteCommand(id: "view.debug", title: "Debug: Show Run and Debug", symbol: "ladybug", shortcut: "⇧⌘D"),
             PaletteCommand(id: "ext.restartHost", title: "Extensions: Restart Extension Host", symbol: "arrow.clockwise", shortcut: ""),
+            PaletteCommand(id: "ext.format", title: "Format Document (Extension Formatter)", symbol: "text.alignleft", shortcut: ""),
             PaletteCommand(id: "ext.showLog", title: "Extensions: Show Extension Host Output", symbol: "text.alignleft", shortcut: ""),
             PaletteCommand(id: "git.show", title: "Git: Show Source Control", symbol: "arrow.triangle.branch", shortcut: "⌃⇧G"),
             PaletteCommand(id: "git.fetch", title: "Git: Fetch", symbol: "arrow.triangle.2.circlepath", shortcut: ""),
@@ -83,6 +84,7 @@ enum PaletteCommands {
         case "view.extensions": workspace.sidebarMode = .extensions
         case "view.debug": workspace.sidebarMode = .debug
         case "ext.restartHost": workspace.extensionHost.restart()
+        case "ext.format": if let document = workspace.activeDocument { Task { await workspace.extensionHost.format(document) } }
         case "ext.showLog": if let file = workspace.extensionHost.exportLog() { workspace.open(file) }
         case "git.show": workspace.sidebarMode = .git
         case "git.fetch": workspace.git.fetch()

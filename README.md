@@ -38,7 +38,13 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 
 Ulna installs extensions from Open VSX and runs them in its own extension host: a Node.js process (`Ulna/ExtensionHost/host.js`) that provides a subset of the `vscode` API and talks to the app over JSON-RPC.
 
-Supported today: commands (also shown in the command palette), information / warning / error messages with buttons, quick picks and input boxes, status bar items, output channels, diagnostics, workspace and document events, configuration, global and workspace state, completion and hover providers (served to the app, but not yet shown in the editor UI), and opening files.
+Supported today:
+
+- **Webviews**: editor-tab panels (`createWebviewPanel`) and sidebar views (`registerWebviewViewProvider`), with `acquireVsCodeApi`, `postMessage` both ways, `asWebviewUri` for the extension's own files, `command:` links, and `--vscode-*` theme variables. This is what chat-style extensions such as Claude Code are built on.
+- **Tree views** (`registerTreeDataProvider`, `createTreeView`), **sidebar containers** with `when` clauses and `setContext`, shown as icons in the title bar next to the document name, plus a menu listing every installed extension's commands and open panels.
+- **Terminals** (`createTerminal`, `sendText`) in the integrated terminal, **editor edits** (`TextEditor.edit`, `WorkspaceEdit`), the active editor and selection events, open/save dialogs, file search (`findFiles`) and file system watchers.
+- Commands (also in the command palette), messages with buttons, quick picks, input boxes, status bar items, output channels, diagnostics, document events, configuration, global and workspace state, formatting providers (palette: *Format Document (Extension Formatter)*), and completion and hover providers (served to the app, not yet shown in the editor).
+- **Compatibility layer**: ES-module extensions, bundled extensions (esbuild/webpack), and any `vscode.*` name Ulna doesn't implement becomes an inert stub that is logged once, so extensions load instead of crashing. Checked by activating Prettier, ESLint, GitLens, Vim, Tailwind CSS, Error Lens, Code Spell Checker, Live Server, Material Icon Theme and Claude Code.
 
 If the host crashes it restarts with backoff and replays the open documents. After repeated crashes it stays off and says so in the Run & Debug sidebar.
 
@@ -46,7 +52,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 
 ## Limitations
 
-- Extension support is partial. Webviews, tree views, terminals, debuggers, source control providers, notebooks and the language-model APIs are not implemented; extensions that need them load but those parts do nothing. Extensions that bundle their own language server may work, others may not.
+- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations, code lenses and editor-side hovers/completions from extensions are not drawn yet. Extensions that need Node 18+ need it installed (it is not bundled).
 - Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
 - There is no step-through debugger yet (no breakpoints or variables), and no syntax highlighting beyond the built-in tokenizer.
 - Source Control has no diff view yet: clicking a changed file opens it.

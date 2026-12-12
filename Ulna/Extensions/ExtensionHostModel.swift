@@ -45,9 +45,19 @@ final class ExtensionHostModel {
     private var diagnosticsByOwner: [String: [URL: [Diagnostic]]] = [:]
     private(set) var diagnosticsRevision = 0
 
+    private(set) var containers: [HostViewContainer] = []
+    private(set) var webviews: [String: WebviewController] = [:]
+    private(set) var panels: [WebviewController] = []
+    var activePanelID: String?
+    private var trees: [String: ExtensionTreeModel] = [:]
+    var terminals: TerminalPanelModel?
+    var applyEdits: ((URL, [(range: TextSpan, text: String)]) -> Bool)?
+    var reveal: ((URL, Int, Int) -> Void)?
     var openFile: ((URL) -> Void)?
     var showToast: ((Toast) -> Void)?
 
+    @ObservationIgnored private var terminalSessions: [String: TerminalSession] = [:]
+    @ObservationIgnored private var resolving: Set<String> = []
     @ObservationIgnored private var client: ExtensionHostClient?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var root: URL?
@@ -67,6 +77,12 @@ final class ExtensionHostModel {
         statusItems.values.filter(\.visible).map(\.item).sorted { ($0.isLeft ? 0 : 1, -$0.priority, $0.id) < ($1.isLeft ? 0 : 1, -$1.priority, $1.id) }
     }
     var logText: String { log.joined() }
+    var activePanel: WebviewController? { panels.first { $0.id == activePanelID } }
+    /// Containers shown as toolbar icons: primary ones, or the secondary-sidebar ones when an extension has no primary.
+    var toolbarContainers: [HostViewContainer] {
+        let primary = containers.filter { !$0.secondary }
+        return Array((primary.isEmpty ? containers : primary).prefix(6))
+    }
 
     func diagnostics(for url: URL) -> [Diagnostic] {
         diagnosticsByOwner.values.flatMap { $0[url.standardizedFileURL] ?? [] }
@@ -143,6 +159,14 @@ final class ExtensionHostModel {
         diagnosticsByOwner = [:]
         diagnosticsRevision += 1
         nodeVersion = ""
+        containers = []
+        for controller in webviews.values { controller.teardown() }
+        webviews = [:]
+        panels = []
+        activePanelID = nil
+        trees = [:]
+        terminalSessions = [:]
+        resolving = []
     }
 
     // MARK: - Documents
@@ -181,10 +205,10 @@ final class ExtensionHostModel {
 
     // MARK: - Features
 
-    func run(_ command: String) {
+    func run(_ command: String, arguments: [JSONValue] = []) {
         guard let client else { return }
         Task {
-            do { _ = try await client.execute(command: command) } catch {
+            do { _ = try await client.execute(command: command, arguments: arguments) } catch {
                 let message = (error as? RPCError)?.message ?? String(describing: error)
                 showToast?(Toast(title: "Extension command failed", message: message))
             }
@@ -233,6 +257,8 @@ final class ExtensionHostModel {
             appendLog(channel: channel, text: text)
         case .setting(let key, let value):
             settings[key] = value
+        case .notification(let method, let params):
+            handleNotification(method, params)
         }
     }
 
@@ -282,6 +308,12 @@ final class ExtensionHostModel {
             return .success(.null)
         case "commands/executeBuiltin":
             return .success(builtin(params["command"]?.string ?? "", params["args"]?.array ?? []))
+        case "editor/applyEdits":
+            return .success(.bool(applyEditorEdits(params)))
+        case "window/showOpenDialog":
+            return .success(Self.openDialog(params))
+        case "window/showSaveDialog":
+            return .success(Self.saveDialog(params))
         default:
             return .failure(.methodNotFound(method))
         }
@@ -311,5 +343,183 @@ final class ExtensionHostModel {
     func answer(_ value: JSONValue) {
         guard !prompts.isEmpty else { return }
         prompts.removeFirst().reply(value)
+    }
+
+    // MARK: - Views, webviews, trees
+
+    private func send(_ method: String, _ params: JSONValue) {
+        guard let client else { return }
+        Task { await client.send(method, params) }
+    }
+
+    func tree(for viewID: String) -> ExtensionTreeModel {
+        if let existing = trees[viewID] { return existing }
+        let model = ExtensionTreeModel(
+            fetch: { [weak self] handle in
+                guard let self, let client = self.client else { return [] }
+                let reply = await client.call("tree/children", ["viewId": .string(viewID), "element": handle.map { .int($0) } ?? .null], timeout: .seconds(30))
+                return (reply?["items"]?.array ?? []).compactMap { ExtensionTreeModel.Node(json: $0) }
+            },
+            invoke: { [weak self] handle in self?.send("tree/invoke", ["viewId": .string(viewID), "handle": .int(handle)]) }
+        )
+        trees[viewID] = model
+        return model
+    }
+
+    func resolveView(_ viewType: String) async {
+        guard let client, webviews["view:\(viewType)"] == nil, !resolving.contains(viewType) else { return }
+        resolving.insert(viewType)
+        defer { resolving.remove(viewType) }
+        _ = await client.call("views/resolve", ["viewType": .string(viewType)], timeout: .seconds(60))
+    }
+
+    func setVisible(_ controller: WebviewController, _ visible: Bool) {
+        send("webview/visible", ["id": .string(controller.id), "visible": .bool(visible)])
+    }
+
+    func showPanel(_ panel: WebviewController) { activePanelID = panel.id }
+
+    func closePanel(_ panel: WebviewController) {
+        send("webview/disposed", ["id": .string(panel.id)])
+        remove(panel)
+    }
+
+    private func remove(_ controller: WebviewController) {
+        controller.teardown()
+        webviews[controller.id] = nil
+        panels.removeAll { $0.id == controller.id }
+        if activePanelID == controller.id { activePanelID = panels.last?.id }
+    }
+
+    private func handleNotification(_ method: String, _ params: JSONValue) {
+        switch method {
+        case "views/update":
+            containers = (params["containers"]?.array ?? []).compactMap { HostViewContainer(json: $0) }
+        case "webview/create":
+            guard let id = params["id"]?.string else { return }
+            let isPanel = params["kind"]?.string == "panel"
+            let options = params["options"] ?? .null
+            let roots = (options["roots"]?.array ?? []).compactMap(\.string).map { URL(fileURLWithPath: $0) }
+            let controller = WebviewController(
+                id: id, viewType: params["viewType"]?.string ?? "", isPanel: isPanel, title: params["title"]?.string ?? "Extension",
+                scriptsEnabled: options["enableScripts"]?.bool ?? false, roots: roots
+            )
+            controller.onMessage = { [weak self] message in self?.send("webview/message", ["id": .string(id), "message": message]) }
+            controller.onCommand = { [weak self] command, args in self?.run(command, arguments: args) }
+            webviews[id] = controller
+            if isPanel {
+                panels.append(controller)
+                activePanelID = id
+            }
+        case "webview/options":
+            if let id = params["id"]?.string {
+                let roots = (params["roots"]?.array ?? []).compactMap(\.string).map { URL(fileURLWithPath: $0) }
+                webviews[id]?.update(scriptsEnabled: params["enableScripts"]?.bool ?? false, roots: roots)
+            }
+        case "webview/html":
+            if let id = params["id"]?.string { webviews[id]?.setHTML(params["html"]?.string ?? "") }
+        case "webview/postMessage":
+            if let id = params["id"]?.string, let message = params["message"] { webviews[id]?.post(message) }
+        case "webview/title":
+            if let id = params["id"]?.string { webviews[id]?.title = params["title"]?.string ?? "" }
+        case "webview/reveal":
+            if let id = params["id"]?.string, let controller = webviews[id], controller.isPanel { activePanelID = id }
+        case "webview/dispose":
+            if let id = params["id"]?.string, let controller = webviews[id] { remove(controller) }
+        case "tree/refresh":
+            if let id = params["viewId"]?.string, let model = trees[id] { Task { await model.reload() } }
+        case "editor/reveal":
+            if let text = params["uri"]?.string, let url = URL(string: text), url.isFileURL {
+                reveal?(url, params["line"]?.int ?? 0, params["character"]?.int ?? 0)
+            }
+        case "terminal/create": createTerminal(params)
+        case "terminal/sendText":
+            if let id = params["id"]?.string { terminalSessions[id]?.send(params["text"]?.string ?? "") }
+        case "terminal/show":
+            if let id = params["id"]?.string, let session = terminalSessions[id], let terminals {
+                terminals.activate(session)
+                terminals.isVisible = true
+            }
+        case "terminal/dispose":
+            if let id = params["id"]?.string, let session = terminalSessions.removeValue(forKey: id) {
+                session.onExit = nil
+                terminals?.kill(session)
+            }
+        default:
+            break
+        }
+    }
+
+    private func createTerminal(_ params: JSONValue) {
+        guard let terminals, let id = params["id"]?.string else { return }
+        let wasVisible = terminals.isVisible
+        let directory = params["cwd"]?.string.map { URL(fileURLWithPath: $0) } ?? root
+        terminals.newTerminal(in: directory, title: params["name"]?.string)
+        terminals.isVisible = wasVisible
+        guard let session = terminals.sessions.last else { return }
+        terminalSessions[id] = session
+        let previous = session.onExit
+        session.onExit = { [weak self] session in
+            previous?(session)
+            self?.terminalSessions[id] = nil
+            self?.send("terminal/closed", ["id": .string(id)])
+        }
+    }
+
+    // MARK: - Editor
+
+    /// Tells extensions which file is focused and where its caret is.
+    func editorState(_ document: EditorDocument?) {
+        guard let document else { send("editor/state", [:]); return }
+        let position: JSONValue = ["line": .int(document.cursor.line), "character": .int(document.cursor.character)]
+        send("editor/state", ["uri": .string(uri(document)), "selections": [["anchor": position, "active": position]]])
+    }
+
+    private func applyEditorEdits(_ params: JSONValue) -> Bool {
+        guard let text = params["uri"]?.string, let url = URL(string: text), url.isFileURL, let applyEdits else { return false }
+        let edits: [(range: TextSpan, text: String)] = (params["edits"]?.array ?? []).compactMap { raw in
+            guard let sl = raw["range"]?["start"]?["line"]?.int, let sc = raw["range"]?["start"]?["character"]?.int,
+                  let el = raw["range"]?["end"]?["line"]?.int, let ec = raw["range"]?["end"]?["character"]?.int else { return nil }
+            return (TextSpan(start: TextPosition(line: sl, character: sc), end: TextPosition(line: el, character: ec)), raw["text"]?.string ?? "")
+        }
+        return applyEdits(url, edits)
+    }
+
+    func format(_ document: EditorDocument) async {
+        guard let client else { return }
+        let reply = await client.call("languages/provideFormatting", ["uri": .string(uri(document))], timeout: .seconds(30))
+        let edits: [(range: TextSpan, text: String)] = (reply?["edits"]?.array ?? []).compactMap { raw in
+            guard let sl = raw["range"]?["start"]?["line"]?.int, let sc = raw["range"]?["start"]?["character"]?.int,
+                  let el = raw["range"]?["end"]?["line"]?.int, let ec = raw["range"]?["end"]?["character"]?.int else { return nil }
+            return (TextSpan(start: TextPosition(line: sl, character: sc), end: TextPosition(line: el, character: ec)), raw["text"]?.string ?? "")
+        }
+        if edits.isEmpty { return }
+        _ = applyEdits?(document.url, edits)
+    }
+
+    // MARK: - Dialogs
+
+    private static func openDialog(_ params: JSONValue) -> JSONValue {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = params["canSelectFiles"]?.bool ?? true
+        panel.canChooseDirectories = params["canSelectFolders"]?.bool ?? false
+        panel.allowsMultipleSelection = params["canSelectMany"]?.bool ?? false
+        if let title = params["title"]?.string { panel.title = title }
+        if let label = params["openLabel"]?.string { panel.prompt = label }
+        if let path = params["defaultPath"]?.string { panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent() }
+        guard panel.runModal() == .OK else { return .null }
+        return .array(panel.urls.map { .string($0.path) })
+    }
+
+    private static func saveDialog(_ params: JSONValue) -> JSONValue {
+        let panel = NSSavePanel()
+        if let title = params["title"]?.string { panel.title = title }
+        if let label = params["saveLabel"]?.string { panel.prompt = label }
+        if let path = params["defaultPath"]?.string {
+            panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
+            panel.nameFieldStringValue = URL(fileURLWithPath: path).lastPathComponent
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return .null }
+        return .string(url.path)
     }
 }

@@ -34,6 +34,7 @@ final class WorkspaceModel {
     var extensionDetail: MarketplaceExtension?
     /// What the sidebar shows: the file explorer or source control.
     var sidebarMode = SidebarMode.files
+    var containerID: String?
     /// In-file search state for the active editor.
     var find = FindState()
     /// Sidebar filter: when not empty the explorer shows matching files instead of the tree.
@@ -49,6 +50,16 @@ final class WorkspaceModel {
         WorkspaceRegistry.shared.register(self)
         git.onError = { [weak self] message in self?.notice = Notice(title: "Git", message: message) }
         extensionHost.openFile = { [weak self] url in self?.open(url) }
+        extensionHost.terminals = terminals
+        extensionHost.reveal = { [weak self] url, line, character in self?.reveal(url, at: TextPosition(line: line, character: character)) }
+        extensionHost.applyEdits = { [weak self] url, edits in
+            guard let self else { return false }
+            let url = url.standardizedFileURL
+            if !self.documents.contains(where: { $0.url == url }) { self.open(url) }
+            guard let document = self.documents.first(where: { $0.url == url }) else { return false }
+            let index = document.editor.lineIndex
+            return document.editor.applyEdits(edits.map { (index.nsRange(of: $0.range), $0.text) })
+        }
         extensionHost.showToast = { [weak self] toast in self?.toasts.show(toast) }
     }
 
@@ -149,6 +160,7 @@ final class WorkspaceModel {
 
     func open(_ url: URL) {
         extensionDetail = nil
+        extensionHost.activePanelID = nil
         let url = url.standardizedFileURL
         if let existing = documents.first(where: { $0.url == url }) {
             activeDocumentID = existing.id
@@ -175,6 +187,12 @@ final class WorkspaceModel {
             // Don't leave the sidebar highlighting a file that has no tab.
             if treeSelection?.standardizedFileURL == url { treeSelection = activeDocument?.url }
         }
+    }
+
+    /// Shows an extension's sidebar container.
+    func openContainer(_ container: HostViewContainer) {
+        containerID = container.id
+        sidebarMode = .container
     }
 
     func activate(_ document: EditorDocument) {
