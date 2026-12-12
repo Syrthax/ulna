@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import UlnaCore
 
 /// In-file search: the query, the matches in the active editor, and which one is current.
 @MainActor
@@ -10,6 +11,13 @@ final class FindState {
     var isVisible = false
     var query = ""
     var caseSensitive = false
+    var wholeWord = false
+    var useRegex = false
+    var replaceText = ""
+    /// The replace row is open.
+    var isReplaceVisible = false
+    /// Why the query can't be searched (a malformed regex), shown instead of the match count.
+    private(set) var error: String?
     /// Bumped to pull keyboard focus into the find field.
     private(set) var focusToken = 0
     private(set) var matchCount = 0
@@ -25,8 +33,11 @@ final class FindState {
         focusToken += 1
     }
 
+    var options: SearchOptions { SearchOptions(caseSensitive: caseSensitive, wholeWord: wholeWord, regex: useRegex) }
+
     func hide() {
         isVisible = false
+        error = nil
         clearHighlights()
         ranges = []
         matchCount = 0
@@ -36,6 +47,7 @@ final class FindState {
     /// Re-runs the search in `editor`, selecting the first match at or after the caret.
     func search(in editor: EditorController?, selectFromCaret: Bool = true) {
         clearHighlights()
+        error = nil
         guard let editor, isVisible, !query.isEmpty else {
             ranges = []
             matchCount = 0
@@ -43,15 +55,18 @@ final class FindState {
             return
         }
         let text = editor.textView.string as NSString
-        let options: NSString.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
-        var found: [NSRange] = []
-        var location = 0
-        while location < text.length, found.count < Self.maxMatches {
-            let range = text.range(of: query, options: options, range: NSRange(location: location, length: text.length - location))
-            if range.location == NSNotFound { break }
-            found.append(range)
-            location = range.location + max(range.length, 1)
+        let searcher: TextSearcher
+        do {
+            searcher = try TextSearcher(query: query, options: options)
+        } catch {
+            self.error = (error as? SearchError)?.errorDescription ?? "Invalid search"
+            ranges = []
+            matchCount = 0
+            currentIndex = 0
+            return
         }
+        // Empty matches (`^`, `x*`) can't be selected or replaced meaningfully.
+        let found = searcher.matches(in: text, limit: Self.maxMatches).filter { $0.length > 0 }
         ranges = found
         matchCount = found.count
         guard !found.isEmpty else { currentIndex = 0; return }
@@ -66,6 +81,33 @@ final class FindState {
         if highlighted !== editor { search(in: editor); return }
         let next = ((currentIndex - 1 + delta) % ranges.count + ranges.count) % ranges.count
         select(next, in: editor)
+    }
+
+    // MARK: - Replace
+
+    /// Replaces the current match, then moves on to the next.
+    func replaceCurrent(in editor: EditorController?) {
+        guard let editor, currentIndex > 0, ranges.indices.contains(currentIndex - 1),
+              let searcher = try? TextSearcher(query: query, options: options) else { return }
+        let text = editor.textView.string as NSString
+        let range = ranges[currentIndex - 1]
+        guard NSMaxRange(range) <= text.length else { return }
+        let replacement = searcher.replacement(for: range, in: text, template: replaceText)
+        guard editor.applyEdits([(range, replacement)]) else { return }
+        let caret = range.location + (replacement as NSString).length
+        editor.textView.setSelectedRange(NSRange(location: caret, length: 0))
+        search(in: editor)
+    }
+
+    /// Replaces every match as one undoable change. Returns how many were replaced.
+    @discardableResult
+    func replaceAll(in editor: EditorController?) -> Int {
+        guard let editor, !query.isEmpty, let searcher = try? TextSearcher(query: query, options: options) else { return 0 }
+        let text = editor.textView.string as NSString
+        let edits = searcher.replacements(in: text, template: replaceText, limit: Self.maxMatches).filter { $0.range.length > 0 }
+        guard !edits.isEmpty, editor.applyEdits(edits.map { (range: $0.range, text: $0.text) }) else { return 0 }
+        search(in: editor)
+        return edits.count
     }
 
     private func select(_ index: Int, in editor: EditorController) {

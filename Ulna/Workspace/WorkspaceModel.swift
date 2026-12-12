@@ -29,6 +29,7 @@ final class WorkspaceModel {
     let runner = RunModel()
     let toasts = ToastCenter()
     let git = GitModel()
+    let search = ProjectSearchModel()
     let extensionHost = ExtensionHostModel()
     /// A marketplace extension's page, shown in place of the editor while set.
     var extensionDetail: MarketplaceExtension?
@@ -78,13 +79,37 @@ final class WorkspaceModel {
         if document.viewMode == .code { find.hide() }
     }
 
-    func showFind() {
+    func showFind(replace: Bool = false) {
         guard let document = activeDocument else { return }
         document.viewMode = .code
         let textView = document.editor.textView
         let selected = (textView.string as NSString).substring(with: textView.selectedRange())
+        if replace { find.isReplaceVisible = true }
         find.show(prefill: selected)
         find.search(in: document.editor)
+    }
+
+    /// ⇧⌘F / ⇧⌘H: opens the Search sidebar, prefilled with the selection.
+    func showSearch(replace: Bool = false) {
+        guard rootURL != nil else { return }
+        var selected: String?
+        if let textView = activeDocument?.editor.textView, textView.selectedRange().length > 0 {
+            selected = (textView.string as NSString).substring(with: textView.selectedRange())
+        }
+        sidebarMode = .search
+        search.focus(prefill: selected, replace: replace)
+        if selected != nil { search.search(in: self) }
+    }
+
+    /// Opens a search result with its match selected.
+    func reveal(_ match: SearchMatch, in url: URL) {
+        open(url)
+        guard let document = activeDocument, document.url == url.standardizedFileURL else { return }
+        let editor = document.editor
+        let range = editor.lineIndex.clamp(NSRange(location: match.offset, length: match.length))
+        editor.textView.setSelectedRange(range)
+        editor.textView.scrollRangeToVisible(range)
+        editor.focus()
     }
 
     func focusFileSearch() { fileSearchFocusToken += 1 }
@@ -103,6 +128,7 @@ final class WorkspaceModel {
         guard url != rootURL else { return }
         rootURL = url
         language?.shutdown()
+        search.clear()
         language = LanguageService(root: url)
         language?.applyEdit = { [weak self] edit in self?.apply(edit) ?? false }
         for document in documents { language?.didOpen(document) }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SidebarMode: String, CaseIterable, Identifiable {
-    case files, git, extensions, debug
+    case files, search, git, extensions, debug
     /// An extension's own sidebar container (chosen from the toolbar, not the bar below).
     case container
     var id: String { rawValue }
@@ -9,6 +9,7 @@ enum SidebarMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .files: "Explorer"
+        case .search: "Search"
         case .git: "Source Control"
         case .extensions: "Extensions"
         case .debug: "Run & Debug"
@@ -26,6 +27,9 @@ struct SidebarModeBar: View {
             HStack(spacing: 6) {
                 modeButton(.files, help: "Explorer (⇧⌘E)", id: "sidebar.mode.files") {
                     Image(systemName: "doc.on.doc").font(.system(size: 14))
+                }
+                modeButton(.search, help: "Search (⇧⌘F)", id: "sidebar.mode.search") {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14))
                 }
                 modeButton(.git, help: "Source Control (⌃⇧G)", id: "sidebar.mode.git") {
                     GitLogo().frame(width: 17, height: 17)
@@ -54,7 +58,7 @@ struct SidebarModeBar: View {
                 .padding(.horizontal, 4)
                 .frame(minWidth: 14, minHeight: 14)
                 .background(Color.accentColor, in: .capsule)
-                .offset(x: 10 + 34 + 6 + 34 - 10, y: 0)
+                .offset(x: 10 + 34 + 6 + 34 + 6 + 34 - 10, y: 0)
                 .zIndex(1)
                 .allowsHitTesting(false)
         }

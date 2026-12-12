@@ -25,18 +25,60 @@ final class LineNumberRulerView: NSRulerView {
     }
 
     override var isFlipped: Bool { true }
+
+    /// The pointer is over the gutter: show fold chevrons for every foldable line, not just folded ones.
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    /// A click on a chevron folds or unfolds that line.
+    override func mouseDown(with event: NSEvent) {
+        guard let controller, let textView = clientView as? NSTextView else { return super.mouseDown(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        guard point.x >= ruleThickness - 24 else { return super.mouseDown(with: event) }
+        let inText = textView.convert(point, from: self)
+        let offset = min(textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: inText.y)),
+                         (textView.string as NSString).length)
+        controller.toggleFold(atLine: controller.lineIndex.line(containing: offset))
+    }
     override var requiredThickness: CGFloat { ruleThickness }
 
     /// Widens the gutter as the number of digits grows.
     func updateThickness(lineCount: Int) {
         let digits = max(String(lineCount).count, 2)
         let digitWidth = ("8" as NSString).size(withAttributes: [.font: numberFont]).width
-        let wanted = ceil(CGFloat(digits) * digitWidth + 24)
+        let wanted = ceil(CGFloat(digits) * digitWidth + 32)
         if abs(wanted - ruleThickness) > 0.5 { ruleThickness = wanted }
     }
 
     private var numberFont: NSFont {
         .monospacedDigitSystemFont(ofSize: max(theme.font.pointSize - 1, 9), weight: .regular)
+    }
+
+    private func drawChevron(folded: Bool, centerY: CGFloat) {
+        let center = NSPoint(x: ruleThickness - 12, y: centerY)
+        let path = NSBezierPath()
+        if folded {
+            path.move(to: NSPoint(x: center.x - 2, y: center.y - 3.5))
+            path.line(to: NSPoint(x: center.x + 2, y: center.y))
+            path.line(to: NSPoint(x: center.x - 2, y: center.y + 3.5))
+        } else {
+            path.move(to: NSPoint(x: center.x - 3.5, y: center.y - 2))
+            path.line(to: NSPoint(x: center.x, y: center.y + 2))
+            path.line(to: NSPoint(x: center.x + 3.5, y: center.y - 2))
+        }
+        path.lineWidth = 1.4
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        (folded ? theme.activeLineNumber : theme.lineNumber).setStroke()
+        path.stroke()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -81,9 +123,15 @@ final class LineNumberRulerView: NSRulerView {
                 let size = label.size(withAttributes: attributes)
                 let baselineOffset = (bounds.height - size.height) / 2
                 label.draw(
-                    at: NSPoint(x: ruleThickness - size.width - 12, y: y + baselineOffset),
+                    at: NSPoint(x: ruleThickness - size.width - 20, y: y + baselineOffset),
                     withAttributes: attributes
                 )
+                switch controller.foldState(ofLine: line) {
+                case .none: break
+                case .open where !hovering: break
+                case .open, .folded:
+                    drawChevron(folded: controller.foldState(ofLine: line) == .folded, centerY: y + bounds.height / 2)
+                }
             }
             return true
         }

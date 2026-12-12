@@ -39,15 +39,59 @@ struct UlnaCommands: Commands {
             Button("Find Previous") { workspace?.find.step(-1, in: workspace?.activeDocument?.editor) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(workspace?.find.isVisible != true)
+            Button("Replace…") { workspace?.showFind(replace: true) }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(workspace?.activeDocument == nil)
             Button("Toggle Code / Preview") { workspace?.togglePreview() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(workspace?.activeDocument?.isPreviewable != true)
-            Button("Search Files") { workspace?.focusFileSearch() }
+            Button("Find in Files") { workspace?.showSearch() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(workspace?.rootURL == nil)
+            Button("Replace in Files") { workspace?.showSearch(replace: true) }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(workspace?.rootURL == nil)
+            Button("Filter Files in Explorer") { workspace?.focusFileSearch() }
+                .keyboardShortcut("f", modifiers: [.command, .option, .shift])
                 .disabled(workspace?.rootURL == nil)
         }
 
+        CommandMenu("Selection") {
+            Button("Add Next Occurrence") { workspace?.activeDocument?.editor.addNextOccurrence() }
+                .keyboardShortcut("d")
+                .disabled(workspace?.activeDocument == nil)
+            Button("Select All Occurrences") { workspace?.activeDocument?.editor.selectAllOccurrences() }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(workspace?.activeDocument == nil)
+            Divider()
+            Button("Add Cursor Above") { workspace?.activeDocument?.editor.addCursor(lineOffset: -1) }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .disabled(workspace?.activeDocument == nil)
+            Button("Add Cursor Below") { workspace?.activeDocument?.editor.addCursor(lineOffset: 1) }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .disabled(workspace?.activeDocument == nil)
+            Divider()
+            Button("Go to Matching Bracket") { workspace?.activeDocument?.editor.jumpToMatchingBracket() }
+                .keyboardShortcut("\\", modifiers: [.command, .shift])
+                .disabled(workspace?.activeDocument == nil)
+        }
+
         CommandMenu("Code") {
+            Button("Fold") { workspace?.activeDocument?.editor.foldAtCaret() }
+                .keyboardShortcut("[", modifiers: [.command, .option])
+                .disabled(workspace?.activeDocument == nil)
+            Button("Unfold") { workspace?.activeDocument?.editor.unfoldAtCaret() }
+                .keyboardShortcut("]", modifiers: [.command, .option])
+                .disabled(workspace?.activeDocument == nil)
+            Button("Fold All") { workspace?.activeDocument?.editor.foldAll() }
+                .disabled(workspace?.activeDocument == nil)
+            Button("Unfold All") { workspace?.activeDocument?.editor.unfoldAll() }
+                .disabled(workspace?.activeDocument == nil)
+            Button(Preferences.wordWrap ? "Turn Off Word Wrap" : "Turn On Word Wrap") {
+                UserDefaults.standard.set(!Preferences.wordWrap, forKey: Preferences.Key.wordWrap)
+            }
+            .keyboardShortcut("z", modifiers: .option)
+            Divider()
             Button("Rename Symbol…") { workspace?.renameSymbol() }
                 .keyboardShortcut(Self.functionKey(2), modifiers: [])
                 .disabled(workspace?.activeDocument == nil)

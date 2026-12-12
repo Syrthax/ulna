@@ -59,6 +59,19 @@ enum PaletteCommands {
                 PaletteCommand(id: "file.revert", title: "File: Revert File", symbol: "arrow.uturn.backward", shortcut: ""),
                 PaletteCommand(id: "file.reveal", title: "File: Reveal in Finder", symbol: "finder", shortcut: ""),
                 PaletteCommand(id: "editor.find", title: "Find in File", symbol: "text.magnifyingglass", shortcut: "⌘F"),
+                PaletteCommand(id: "find.replace", title: "Replace in File", symbol: "arrow.left.arrow.right", shortcut: "⌥⌘F"),
+                PaletteCommand(id: "search.find", title: "Search: Find in Files", symbol: "magnifyingglass", shortcut: "⇧⌘F"),
+                PaletteCommand(id: "search.replace", title: "Search: Replace in Files", symbol: "arrow.left.arrow.right", shortcut: "⇧⌘H"),
+                PaletteCommand(id: "sel.nextOccurrence", title: "Selection: Add Next Occurrence", symbol: "plus.rectangle.on.rectangle", shortcut: "⌘D"),
+                PaletteCommand(id: "sel.allOccurrences", title: "Selection: Select All Occurrences", symbol: "text.line.first.and.arrowtriangle.forward", shortcut: "⇧⌘L"),
+                PaletteCommand(id: "sel.cursorAbove", title: "Selection: Add Cursor Above", symbol: "arrow.up.to.line", shortcut: "⌥⌘↑"),
+                PaletteCommand(id: "sel.cursorBelow", title: "Selection: Add Cursor Below", symbol: "arrow.down.to.line", shortcut: "⌥⌘↓"),
+                PaletteCommand(id: "sel.bracket", title: "Go to Matching Bracket", symbol: "curlybraces", shortcut: "⇧⌘\\"),
+                PaletteCommand(id: "fold.fold", title: "Fold", symbol: "chevron.right", shortcut: "⌥⌘["),
+                PaletteCommand(id: "fold.unfold", title: "Unfold", symbol: "chevron.down", shortcut: "⌥⌘]"),
+                PaletteCommand(id: "fold.all", title: "Fold All", symbol: "chevron.right.2", shortcut: ""),
+                PaletteCommand(id: "fold.unfoldAll", title: "Unfold All", symbol: "chevron.down.2", shortcut: ""),
+                PaletteCommand(id: "view.wordWrap", title: "View: Toggle Word Wrap", symbol: "text.word.spacing", shortcut: "⌥Z"),
                 PaletteCommand(id: "lang.definition", title: "Go to Definition", symbol: "arrow.turn.down.right", shortcut: "F12"),
                 PaletteCommand(id: "lang.typeDefinition", title: "Go to Type Definition", symbol: "t.square", shortcut: ""),
                 PaletteCommand(id: "lang.implementation", title: "Go to Implementations", symbol: "square.on.square", shortcut: "⌘F12"),
@@ -71,7 +84,7 @@ enum PaletteCommands {
                 PaletteCommand(id: "lang.back", title: "Go Back", symbol: "chevron.left", shortcut: "⌃-"),
                 PaletteCommand(id: "lang.forward", title: "Go Forward", symbol: "chevron.right", shortcut: "⌃⇧-"),
                 PaletteCommand(id: "editor.togglePreview", title: "Toggle Code / Preview (Markdown, SVG)", symbol: "eye", shortcut: "⇧⌘V"),
-                PaletteCommand(id: "sidebar.search", title: "Search Files in Sidebar", symbol: "magnifyingglass", shortcut: "⇧⌘F"),
+                PaletteCommand(id: "sidebar.search", title: "Filter Files in Explorer", symbol: "line.3.horizontal.decrease", shortcut: "⌥⇧⌘F"),
                 PaletteCommand(id: "terminal.runSelection", title: "Terminal: Run Selected Text in Active Terminal",
                                symbol: "play.rectangle", shortcut: ""),
                 PaletteCommand(id: "terminal.runFile", title: "Run: Run File", symbol: "play.fill", shortcut: "⌘R"),
@@ -99,6 +112,19 @@ enum PaletteCommands {
         case "ext.restartHost": workspace.extensionHost.restart()
         case "github.open": workspace.showRepositories = true
         case "ext.format": if let document = workspace.activeDocument { Task { await workspace.extensionHost.format(document) } }
+        case "find.replace": workspace.showFind(replace: true)
+        case "search.find": workspace.showSearch()
+        case "search.replace": workspace.showSearch(replace: true)
+        case "sel.nextOccurrence": workspace.activeDocument?.editor.addNextOccurrence()
+        case "sel.allOccurrences": workspace.activeDocument?.editor.selectAllOccurrences()
+        case "sel.cursorAbove": workspace.activeDocument?.editor.addCursor(lineOffset: -1)
+        case "sel.cursorBelow": workspace.activeDocument?.editor.addCursor(lineOffset: 1)
+        case "sel.bracket": workspace.activeDocument?.editor.jumpToMatchingBracket()
+        case "fold.fold": workspace.activeDocument?.editor.foldAtCaret()
+        case "fold.unfold": workspace.activeDocument?.editor.unfoldAtCaret()
+        case "fold.all": workspace.activeDocument?.editor.foldAll()
+        case "fold.unfoldAll": workspace.activeDocument?.editor.unfoldAll()
+        case "view.wordWrap": UserDefaults.standard.set(!Preferences.wordWrap, forKey: Preferences.Key.wordWrap)
         case "lang.definition": workspace.goToDefinition()
         case "lang.typeDefinition": workspace.goToTypeDefinition()
         case "lang.implementation": workspace.goToImplementation()

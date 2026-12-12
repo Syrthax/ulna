@@ -5,7 +5,7 @@ import UlnaLSP
 /// Owns one document's scroll view, text view, gutter and undo stack.
 /// One controller per open document, so switching tabs never mixes undo history or selection.
 @MainActor
-final class EditorController: NSObject, NSTextViewDelegate {
+final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTextContentStorageDelegate {
     let scrollView: NSScrollView
     let textView: UlnaTextView
     let ruler: LineNumberRulerView
@@ -27,6 +27,9 @@ final class EditorController: NSObject, NSTextViewDelegate {
     /// Edits announced by `shouldChangeTextIn` and not yet applied to `cachedIndex`.
     private var pendingEdits: [(range: NSRange, text: [UInt16])] = []
     let overlay = DiagnosticOverlayView(frame: .zero)
+    /// Text hidden by code folding: whole lines, sorted. Adjusted as the text changes; a fold the user edits into opens.
+    private(set) var foldedRanges: [NSRange] = []
+    private var wrapApplied: Bool?
     private var scrollObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
 
@@ -56,6 +59,13 @@ final class EditorController: NSObject, NSTextViewDelegate {
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         textView.completion = completion
         textView.intelligence = intelligence
+        textView.onMultiEdit = { [weak self] edits in self?.applyToSelections(edits) }
+        textView.onToggleCursor = { [weak self] offset in self?.toggleCursor(at: offset) }
+        textView.onFoldMarkerClick = { [weak self] point in
+            guard let self, let fold = self.foldIndex(at: point) else { return false }
+            self.unfold(at: fold)
+            return true
+        }
         textView.onCommand = { [weak self] command, offset in
             guard let self, let document = self.document else { return }
             document.onCommand?(document, command, offset.map { self.lineIndex.position(at: $0) })
@@ -127,6 +137,8 @@ final class EditorController: NSObject, NSTextViewDelegate {
         }
 
         textView.delegate = self
+        textView.textContentStorage?.delegate = self
+        applyWrapping()
 
         scrollView.contentView.postsBoundsChangedNotifications = true
         scrollObserver = NotificationCenter.default.addObserver(
@@ -142,6 +154,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
 
     /// Settings changed while this file is open: apply them now, without touching the text, undo or dirty state.
     private func applyPreferences() {
+        applyWrapping()
         textView.tabWidth = Preferences.tabSize
         textView.insertSpaces = Preferences.insertSpaces
         scrollView.rulersVisible = Preferences.lineNumbers
@@ -168,6 +181,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
     /// Replaces all text (e.g. reload from disk). Clears undo, since old undo ranges no longer apply.
     func replaceAllText(_ text: String) {
         let selection = textView.selectedRange()
+        foldedRanges = []
         textView.string = text
         undo.removeAllActions()
         cachedIndex = nil
@@ -274,6 +288,7 @@ final class EditorController: NSObject, NSTextViewDelegate {
         if let replacementString {
             // Earlier edits of this same change have already been applied to the text by now.
             applyPendingEdits()
+            adjustFolds(forEditOf: affectedCharRange, replacementLength: (replacementString as NSString).length)
             completion.willReplace(affectedCharRange, with: replacementString)
             highlighter?.willReplace(affectedCharRange, with: replacementString)
             pendingEdits.append((affectedCharRange, Array(replacementString.utf16)))
@@ -331,6 +346,8 @@ final class EditorController: NSObject, NSTextViewDelegate {
     func textViewDidChangeSelection(_ notification: Notification) {
         let position = lineIndex.position(at: textView.selectedRange().location)
         ruler.needsDisplay = true
+        revealSelectionInFolds()
+        updateSelectionDecorations()
         onSelectionChange?(position)
         if !textView.isTyping { completion.selectionDidChange() }
         intelligence.selectionDidChange()
@@ -338,8 +355,336 @@ final class EditorController: NSObject, NSTextViewDelegate {
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if completion.handle(commandSelector) { return true }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)), intelligence.escape() { return true }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if intelligence.escape() { return true }
+            if selectionRanges.count > 1 {
+                collapseSelections()
+                return true
+            }
+        }
         return false
+    }
+
+    // MARK: - Wrapping
+
+    /// Soft wrap (the default) or one long line per line with a horizontal scroller. Wrapping keeps the container as
+    /// wide as the view; no-wrap gives it a very wide but finite width, since TextKit 2 draws unreliably when the
+    /// width is unbounded.
+    func applyWrapping() {
+        let wrap = Preferences.wordWrap
+        guard wrapApplied != wrap else { return }
+        wrapApplied = wrap
+        let width = max(scrollView.contentSize.width, 100)
+        if wrap {
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            textView.minSize = .zero
+            textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            textView.textContainer?.widthTracksTextView = true
+            textView.textContainer?.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            scrollView.hasHorizontalScroller = false
+            textView.setFrameSize(NSSize(width: width, height: textView.frame.height))
+        } else {
+            let wide: CGFloat = 100_000
+            textView.isHorizontallyResizable = true
+            textView.autoresizingMask = []
+            textView.minSize = NSSize(width: width, height: 0)
+            textView.maxSize = NSSize(width: wide, height: CGFloat.greatestFiniteMagnitude)
+            textView.textContainer?.widthTracksTextView = false
+            textView.textContainer?.containerSize = NSSize(width: wide, height: CGFloat.greatestFiniteMagnitude)
+            scrollView.hasHorizontalScroller = true
+        }
+        if let layout = textView.textLayoutManager { layout.invalidateLayout(for: layout.documentRange) }
+        textView.needsLayout = true
+        textView.needsDisplay = true
+        ruler.needsDisplay = true
+    }
+
+    // MARK: - Selections (multiple cursors)
+
+    var selectionRanges: [NSRange] {
+        textView.selectedRanges.map(\.rangeValue)
+    }
+
+    func setSelections(_ ranges: [NSRange], reveal: Bool = true) {
+        let length = (textView.string as NSString).length
+        var seen = Set<String>()
+        let cleaned = ranges
+            .map { NSRange(location: min(max($0.location, 0), length), length: min($0.length, length - min(max($0.location, 0), length))) }
+            .sorted { $0.location < $1.location }
+            .filter { seen.insert("\($0.location):\($0.length)").inserted }
+        guard !cleaned.isEmpty else { return }
+        textView.setSelectedRanges(cleaned.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+        if reveal, let last = cleaned.last { textView.scrollRangeToVisible(last) }
+    }
+
+    func collapseSelections() {
+        if let primary = selectionRanges.last { setSelections([primary]) }
+    }
+
+    /// ⌘D: with a caret, selects the word; with a selection, adds the next occurrence of the selected text.
+    func addNextOccurrence() {
+        let text = textView.string as NSString
+        var ranges = selectionRanges
+        guard let last = ranges.last else { return }
+        if ranges.count == 1, last.length == 0 {
+            let word = wordRange(at: last.location)
+            if word.length > 0 { setSelections([word]) }
+            return
+        }
+        guard last.length > 0 else { return }
+        let needle = text.substring(with: last)
+        var from = NSMaxRange(last)
+        for pass in 0..<2 {
+            let range = pass == 0
+                ? NSRange(location: from, length: text.length - from)
+                : NSRange(location: 0, length: min(last.location, text.length))
+            var searchFrom = range.location
+            while searchFrom <= NSMaxRange(range) {
+                let found = text.range(of: needle, options: [.literal], range: NSRange(location: searchFrom, length: NSMaxRange(range) - searchFrom))
+                if found.location == NSNotFound { break }
+                if !ranges.contains(where: { NSIntersectionRange($0, found).length > 0 || $0 == found }) {
+                    ranges.append(found)
+                    setSelections(ranges)
+                    return
+                }
+                searchFrom = found.location + max(found.length, 1)
+            }
+            from = 0
+        }
+    }
+
+    /// ⇧⌘L: every occurrence of the selected text (or the word at the caret).
+    func selectAllOccurrences() {
+        let text = textView.string as NSString
+        guard let primary = selectionRanges.last else { return }
+        let target = primary.length > 0 ? primary : wordRange(at: primary.location)
+        guard target.length > 0 else { return }
+        let needle = text.substring(with: target)
+        var found: [NSRange] = []
+        var location = 0
+        while location < text.length, found.count < 5_000 {
+            let range = text.range(of: needle, options: [.literal], range: NSRange(location: location, length: text.length - location))
+            if range.location == NSNotFound { break }
+            found.append(range)
+            location = NSMaxRange(range)
+        }
+        setSelections(found)
+    }
+
+    /// ⌥⌘↑ / ⌥⌘↓: a new cursor on the line above or below each one, in the same column.
+    func addCursor(lineOffset: Int) {
+        let index = lineIndex
+        var ranges = selectionRanges
+        for range in selectionRanges {
+            let position = index.position(at: range.location)
+            let line = position.line + lineOffset
+            guard line >= 0, line < index.lineCount else { continue }
+            let content = index.contentRange(ofLine: line)
+            ranges.append(NSRange(location: content.location + min(position.character, content.length), length: 0))
+        }
+        setSelections(ranges)
+    }
+
+    /// ⌥-click adds (or removes) a cursor at `offset`.
+    func toggleCursor(at offset: Int) {
+        var ranges = selectionRanges
+        if ranges.count > 1, let existing = ranges.firstIndex(where: { $0.length == 0 && $0.location == offset }) {
+            ranges.remove(at: existing)
+        } else {
+            ranges.append(NSRange(location: offset, length: 0))
+        }
+        setSelections(ranges, reveal: false)
+    }
+
+    /// Applies one edit per selection as a single undoable change, leaving a caret after each insertion.
+    func applyToSelections(_ edits: [(range: NSRange, text: String)]) {
+        let sorted = edits.sorted { $0.range.location < $1.range.location }
+        var shift = 0
+        var carets: [NSRange] = []
+        for edit in sorted {
+            let length = (edit.text as NSString).length
+            carets.append(NSRange(location: edit.range.location + shift + length, length: 0))
+            shift += length - edit.range.length
+        }
+        guard applyEdits(sorted) else { return }
+        setSelections(carets)
+    }
+
+    // MARK: - Bracket matching and selection drawing
+
+    /// Redraws what depends on the caret: the matching bracket and extra cursors.
+    private func updateSelectionDecorations() {
+        let ranges = selectionRanges
+        var brackets: [NSRange] = []
+        if ranges.count == 1, ranges[0].length == 0,
+           let pair = BracketMatcher.match(in: textView.string as NSString, caret: ranges[0].location) {
+            brackets = [pair.0, pair.1]
+        }
+        overlay.update(brackets: brackets, selections: ranges.count > 1 ? ranges : [])
+    }
+
+    /// Moves the caret to the bracket matching the one at the caret.
+    func jumpToMatchingBracket() {
+        guard let caret = selectionRanges.last?.location,
+              let pair = BracketMatcher.match(in: textView.string as NSString, caret: caret) else { return }
+        let target = pair.1.location
+        setSelections([NSRange(location: target < pair.0.location ? target : target + 1, length: 0)])
+    }
+
+    // MARK: - Code folding
+
+    func foldState(ofLine line: Int) -> FoldState {
+        let index = lineIndex
+        guard index.lineStarts.indices.contains(line) else { return .none }
+        let text = textView.string as NSString
+        if line + 1 < index.lineCount, foldedRanges.contains(where: { $0.location == index.lineStarts[line + 1] }) { return .folded }
+        return FoldRanges.isFoldable(line: line, in: text, lineStarts: index.lineStarts, tabWidth: Preferences.tabSize) ? .open : .none
+    }
+
+    enum FoldState { case none, open, folded }
+
+    func toggleFold(atLine line: Int) {
+        switch foldState(ofLine: line) {
+        case .folded: unfold(line: line)
+        case .open: fold(line: line)
+        case .none: break
+        }
+    }
+
+    private func fold(line: Int) {
+        let index = lineIndex
+        guard let hidden = FoldRanges.fold(
+            startingAt: line, in: textView.string as NSString, lineStarts: index.lineStarts, tabWidth: Preferences.tabSize
+        ) else { return }
+        let range = FoldRanges.characterRange(of: hidden, lineStarts: index.lineStarts, length: index.length)
+        guard range.length > 0, !foldedRanges.contains(range) else { return }
+        foldedRanges.append(range)
+        foldedRanges.sort { $0.location < $1.location }
+        // A caret inside the hidden text goes to the end of the fold's first line.
+        let caret = textView.selectedRange().location
+        if NSLocationInRange(caret, range) { textView.setSelectedRange(NSRange(location: max(range.location - 1, 0), length: 0)) }
+        foldsChanged()
+    }
+
+    private func unfold(line: Int) {
+        let index = lineIndex
+        guard line + 1 < index.lineCount else { return }
+        let start = index.lineStarts[line + 1]
+        foldedRanges.removeAll { $0.location == start }
+        foldsChanged()
+    }
+
+    /// ⌥⌘[ : folds the block at the caret (the nearest enclosing one when the caret's line isn't foldable).
+    func foldAtCaret() {
+        let index = lineIndex
+        let line = index.line(containing: textView.selectedRange().location)
+        guard let enclosing = FoldRanges.enclosingFold(
+            of: line, in: textView.string as NSString, lineStarts: index.lineStarts, tabWidth: Preferences.tabSize
+        ) else { return }
+        if foldState(ofLine: enclosing.start) == .open { fold(line: enclosing.start) }
+    }
+
+    /// ⌥⌘] : opens the fold at the caret's line, or the one containing it.
+    func unfoldAtCaret() {
+        let index = lineIndex
+        let caret = textView.selectedRange().location
+        let line = index.line(containing: caret)
+        if foldState(ofLine: line) == .folded { unfold(line: line); return }
+        if let containing = foldedRanges.first(where: { NSLocationInRange(caret, $0) }) {
+            foldedRanges.removeAll { $0 == containing }
+            foldsChanged()
+        }
+    }
+
+    func foldAll() {
+        let index = lineIndex
+        let text = textView.string as NSString
+        var ranges: [NSRange] = []
+        var line = 0
+        while line < index.lineCount {
+            if let hidden = FoldRanges.fold(startingAt: line, in: text, lineStarts: index.lineStarts, tabWidth: Preferences.tabSize) {
+                // Outer folds only: everything inside is already hidden. Skip past it.
+                ranges.append(FoldRanges.characterRange(of: hidden, lineStarts: index.lineStarts, length: index.length))
+                line = hidden.upperBound + 1
+            } else {
+                line += 1
+            }
+            if ranges.count >= 5_000 { break }
+        }
+        guard !ranges.isEmpty else { return }
+        foldedRanges = ranges
+        let caret = textView.selectedRange().location
+        if let hit = ranges.first(where: { NSLocationInRange(caret, $0) }) {
+            textView.setSelectedRange(NSRange(location: max(hit.location - 1, 0), length: 0))
+        }
+        foldsChanged()
+    }
+
+    func unfoldAll() {
+        guard !foldedRanges.isEmpty else { return }
+        foldedRanges = []
+        foldsChanged()
+    }
+
+    private func foldsChanged() {
+        if let layout = textView.textLayoutManager {
+            layout.invalidateLayout(for: layout.documentRange)
+            layout.textViewportLayoutController.layoutViewport()
+        }
+        textView.needsDisplay = true
+        ruler.needsDisplay = true
+        overlay.needsDisplay = true
+        highlighter?.highlightVisible()
+    }
+
+    /// The text changed at `range`: folds before it move, folds it touches open, folds after it stay.
+    private func adjustFolds(forEditOf range: NSRange, replacementLength: Int) {
+        guard !foldedRanges.isEmpty else { return }
+        let delta = replacementLength - range.length
+        var kept: [NSRange] = []
+        for fold in foldedRanges {
+            if NSMaxRange(range) < fold.location {
+                kept.append(NSRange(location: fold.location + delta, length: fold.length))
+            } else if range.location >= NSMaxRange(fold) {
+                kept.append(fold)
+            }
+            // else: the edit touches the fold, so it opens.
+        }
+        if kept.count != foldedRanges.count {
+            DispatchQueue.main.async { [weak self] in self?.foldsChanged() }
+        }
+        foldedRanges = kept
+    }
+
+    /// A caret or selection that lands inside hidden text opens that fold, so what you type is always visible.
+    private func revealSelectionInFolds() {
+        guard !foldedRanges.isEmpty else { return }
+        let ranges = selectionRanges
+        let before = foldedRanges.count
+        foldedRanges.removeAll { fold in
+            ranges.contains { $0.location >= fold.location && $0.location < NSMaxRange(fold) }
+        }
+        if foldedRanges.count != before { foldsChanged() }
+    }
+
+    /// The fold whose "⋯" marker contains `point` (text view coordinates).
+    func foldIndex(at point: NSPoint) -> Int? { overlay.foldMarker(at: point) }
+
+    func unfold(at foldIndex: Int) {
+        guard foldedRanges.indices.contains(foldIndex) else { return }
+        foldedRanges.remove(at: foldIndex)
+        foldsChanged()
+    }
+
+    // MARK: - NSTextContentStorageDelegate
+
+    /// Folded lines are left out of layout entirely: no height, no drawing, no line numbers.
+    func textContentManager(_ manager: NSTextContentManager, shouldEnumerate textElement: NSTextElement,
+                            options: NSTextContentManager.EnumerationOptions = []) -> Bool {
+        guard !foldedRanges.isEmpty, let start = textElement.elementRange?.location else { return true }
+        let offset = manager.offset(from: manager.documentRange.location, to: start)
+        return !foldedRanges.contains { offset >= $0.location && offset < NSMaxRange($0) }
     }
 
     isolated deinit {

@@ -95,6 +95,7 @@ private struct EditorSettings: View {
     @AppStorage(Key.insertSpaces) private var insertSpaces = true
     @AppStorage(Key.autoClosePairs) private var autoClosePairs = true
     @AppStorage(Key.formatOnSave) private var formatOnSave = false
+    @AppStorage(Key.wordWrap) private var wordWrap = true
     @AppStorage(Key.hoverInfo) private var hoverInfo = true
     @AppStorage(Key.suggestOnType) private var suggestOnType = true
     @AppStorage(Key.lineNumbers) private var lineNumbers = true
@@ -130,6 +131,8 @@ private struct EditorSettings: View {
                 Toggle("Show suggestions while typing", isOn: $suggestOnType)
                     .help("When off, press ⌃Space to show suggestions.")
                 Toggle("Show line numbers", isOn: $lineNumbers)
+                Toggle("Wrap long lines", isOn: $wordWrap)
+                    .help("When off, long lines scroll sideways. Toggle with ⌥Z.")
             }
             Section("Language") {
                 Toggle("Show documentation and problems on hover", isOn: $hoverInfo)

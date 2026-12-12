@@ -15,6 +15,7 @@ enum Preferences {
         static let suggestOnType = "editor.suggestOnType"
         static let lineNumbers = "editor.lineNumbers"
         static let formatOnSave = "editor.formatOnSave"
+        static let wordWrap = "editor.wordWrap"
         static let hoverInfo = "editor.hoverInfo"
         static let terminalFontSize = "terminal.fontSize"
         static let optionAsMeta = "terminal.optionAsMeta"
@@ -45,6 +46,7 @@ enum Preferences {
         Key.suggestOnType: true,
         Key.lineNumbers: true,
         Key.formatOnSave: false,
+        Key.wordWrap: true,
         Key.hoverInfo: true,
         Key.terminalFontSize: 12.0,
         Key.optionAsMeta: false,
@@ -70,6 +72,7 @@ enum Preferences {
     static var suggestOnType: Bool { store.bool(forKey: Key.suggestOnType) }
     static var lineNumbers: Bool { store.bool(forKey: Key.lineNumbers) }
     static var formatOnSave: Bool { store.bool(forKey: Key.formatOnSave) }
+    static var wordWrap: Bool { store.bool(forKey: Key.wordWrap) }
     static var hoverInfo: Bool { store.bool(forKey: Key.hoverInfo) }
     static var terminalFontSize: Double { clamp(store.double(forKey: Key.terminalFontSize), fontSizes, fallback: 12) }
     static var optionAsMeta: Bool { store.bool(forKey: Key.optionAsMeta) }

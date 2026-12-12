@@ -18,6 +18,11 @@ final class UlnaTextView: NSTextView {
     weak var intelligence: EditorIntelligence?
     /// Language commands from ⌘-click and the context menu; the offset is the text position they apply to.
     var onCommand: ((EditorCommand, Int?) -> Void)?
+    /// Several cursors: applies one edit per selection as a single undo step.
+    var onMultiEdit: (([(range: NSRange, text: String)]) -> Void)?
+    var onToggleCursor: ((Int) -> Void)?
+    /// A click on a fold's "⋯" marker.
+    var onFoldMarkerClick: ((NSPoint) -> Bool)?
     private var hoverTracking: NSTrackingArea?
     private var contextOffset: Int?
     /// True while a completion inserts text, so the insertion isn't treated as typing.
@@ -25,8 +30,18 @@ final class UlnaTextView: NSTextView {
     /// True during a keyboard insertion; the editor skips its generic change handling for completion.
     private(set) var isTyping = false
 
+    /// The selections when there is more than one (several cursors), else nil.
+    private var multipleSelections: [NSRange]? {
+        let ranges = selectedRanges.map(\.rangeValue)
+        return ranges.count > 1 ? ranges : nil
+    }
+
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        if let ranges = multipleSelections, !applyingCompletion, !hasMarkedText(), replacementRange.location == NSNotFound {
+            onMultiEdit?(ranges.map { (range: $0, text: text) })
+            return
+        }
         guard !applyingCompletion else {
             super.insertText(string, replacementRange: replacementRange)
             return
@@ -73,10 +88,16 @@ final class UlnaTextView: NSTextView {
         intelligence?.hideHover()
     }
 
-    /// ⌘-click on a symbol goes to its definition.
+    /// ⌘-click on a symbol goes to its definition; ⌥-click adds a cursor; a click on "⋯" opens a fold.
     override func mouseDown(with event: NSEvent) {
         intelligence?.hideHover()
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let point = convert(event.locationInWindow, from: nil)
+        if modifiers.isEmpty, event.clickCount == 1, onFoldMarkerClick?(point) == true { return }
+        if modifiers == .option, event.clickCount == 1 {
+            onToggleCursor?(min(characterIndexForInsertion(at: point), (string as NSString).length))
+            return
+        }
         if modifiers == .command, event.clickCount == 1, language != .plaintext,
            let hit = intelligence?.identifier(at: convert(event.locationInWindow, from: nil)) {
             onCommand?(.definition, hit.offset)
@@ -136,6 +157,18 @@ final class UlnaTextView: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if let ranges = multipleSelections {
+            let ns = string as NSString
+            var seen = Set<Int>()
+            let edits: [(range: NSRange, text: String)] = ranges.compactMap { range in
+                if range.length > 0 { return (range, "") }
+                guard range.location > 0 else { return nil }
+                let previous = ns.rangeOfComposedCharacterSequence(at: range.location - 1)
+                return seen.insert(previous.location).inserted ? (previous, "") : nil
+            }
+            if !edits.isEmpty { onMultiEdit?(edits) }
+            return
+        }
         if let edit = assist.deleteBackward(in: string as NSString, selection: selectedRange()) {
             apply(edit)
         } else {
@@ -158,6 +191,15 @@ final class UlnaTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    /// With several cursors, a pasted block with one line per cursor goes line by line; otherwise it goes to each.
+    override func paste(_ sender: Any?) {
+        guard let ranges = multipleSelections, !hasMarkedText(),
+              let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        let lines = text.components(separatedBy: "\n")
+        let perCursor = lines.count == ranges.count
+        onMultiEdit?(ranges.enumerated().map { (range: $1, text: perCursor ? lines[$0] : text) })
+    }
+
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
@@ -170,6 +212,21 @@ final class UlnaTextView: NSTextView {
     /// Keeps indentation, indents after an opener, and splits `{|}` onto three lines.
     override func insertNewline(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertNewline(sender) }
+        if let ranges = multipleSelections {
+            let ns = string as NSString
+            onMultiEdit?(ranges.map { range in
+                // Keep each line's indentation, as a single cursor does.
+                let line = ns.lineRange(for: NSRange(location: range.location, length: 0))
+                var indent = ""
+                var index = line.location
+                while index < range.location, let scalar = Unicode.Scalar(ns.character(at: index)), scalar == " " || scalar == "\t" {
+                    indent.unicodeScalars.append(scalar)
+                    index += 1
+                }
+                return (range: range, text: "\n" + indent)
+            })
+            return
+        }
         apply(assist.newline(in: string as NSString, selection: selectedRange()))
     }
 
@@ -180,6 +237,11 @@ final class UlnaTextView: NSTextView {
     }
 
     override func insertTab(_ sender: Any?) {
+        if let ranges = multipleSelections {
+            let unit = insertSpaces ? String(repeating: " ", count: tabWidth) : "\t"
+            onMultiEdit?(ranges.map { (range: $0, text: unit) })
+            return
+        }
         if completion?.advanceSnippet(forward: true) == true { return }
         guard insertSpaces else { return super.insertTab(sender) }
         let ns = string as NSString
