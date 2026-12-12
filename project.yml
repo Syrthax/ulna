@@ -1,0 +1,84 @@
+name: Ulna
+options:
+  bundleIdPrefix: dev.ulna
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+packages:
+  UlnaKit:
+    path: Packages/UlnaKit
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.11.2
+targets:
+  Ulna:
+    type: application
+    platform: macOS
+    sources:
+      - path: Ulna
+    dependencies:
+      - package: UlnaKit
+        product: UlnaCore
+      - package: UlnaKit
+        product: UlnaLSP
+      - package: UlnaKit
+        product: UlnaHost
+      - package: SwiftTerm
+        product: SwiftTerm
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ulna.Ulna
+        PRODUCT_NAME: Ulna
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Ulna
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHumanReadableCopyright: "MIT Licence"
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    preBuildScripts:
+      - name: SwiftLint
+        basedOnDependencyAnalysis: false
+        script: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          if command -v swiftlint >/dev/null; then
+            cd "$SRCROOT" && swiftlint lint --quiet
+          else
+            echo "warning: SwiftLint not installed (brew install swiftlint)"
+          fi
+  UlnaUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: UlnaUITests
+    dependencies:
+      - target: Ulna
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ulna.UlnaUITests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        TEST_TARGET_NAME: Ulna
+schemes:
+  Ulna:
+    build:
+      targets:
+        Ulna: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - UlnaUITests

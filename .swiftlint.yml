@@ -1,0 +1,40 @@
+included:
+  - Ulna
+  - Packages/UlnaKit/Sources
+disabled_rules:
+  - trailing_comma
+  - large_tuple
+  - todo
+  - optional_data_string_conversion
+opt_in_rules:
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+force_unwrapping: error
+force_try: error
+force_cast: error
+implicitly_unwrapped_optional: error
+line_length:
+  warning: 140
+  error: 200
+identifier_name:
+  excluded: [id, x, y, i, j, to, at, of, lo, hi, ch, by, ns, lf]
+type_body_length:
+  warning: 400
+file_length:
+  warning: 600
+custom_rules:
+  no_fatal_error:
+    name: "No fatalError"
+    regex: '\bfatalError\('
+    message: "Ulna must not trap. Log and recover instead."
+    severity: error
+  no_precondition:
+    name: "No precondition"
+    regex: '\bprecondition(Failure)?\('
+    message: "Ulna must not trap. Log and recover instead."
+    severity: error
+cyclomatic_complexity:
+  warning: 20
+  ignores_case_statements: true
+function_body_length:
+  warning: 80

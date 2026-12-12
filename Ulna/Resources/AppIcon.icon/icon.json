@@ -1,0 +1,52 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "display-p3:1.0,1.0,1.0,1",
+      "display-p3:0.86,0.89,0.95,1"
+    ]
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.16,0.17,0.2,1",
+          "display-p3:0.05,0.05,0.07,1"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "glyph.svg",
+          "name": "glyph",
+          "glass": true,
+          "fill": {
+            "solid": "display-p3:0.04,0.39,1.0,1"
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "display-p3:0.25,0.55,1.0,1"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

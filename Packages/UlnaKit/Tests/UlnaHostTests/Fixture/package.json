@@ -1,0 +1,4 @@
+{ "name": "fixture", "publisher": "ulna-test", "version": "1.0.0", "displayName": "Fixture", "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": { "commands": [{ "command": "fixture.hello", "title": "Say Hello", "category": "Fixture" }],
+    "configuration": { "properties": { "fixture.greeting": { "type": "string", "default": "hi" } } } } }

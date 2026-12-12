@@ -1,0 +1,148 @@
+import AppKit
+import Observation
+
+/// Every user setting: its key, default and allowed range, in one place. Values live in `UserDefaults` (so
+/// `@AppStorage` in Settings binds to the same keys) and are always read through here, clamped, so a bad value
+/// written by hand can never break the editor.
+enum Preferences {
+    enum Key {
+        static let appearance = "app.appearance"
+        static let fontName = "editor.fontName"
+        static let fontSize = "editor.fontSize"
+        static let tabSize = "editor.tabSize"
+        static let insertSpaces = "editor.insertSpaces"
+        static let autoClosePairs = "editor.autoClosePairs"
+        static let suggestOnType = "editor.suggestOnType"
+        static let lineNumbers = "editor.lineNumbers"
+        static let terminalFontSize = "terminal.fontSize"
+        static let optionAsMeta = "terminal.optionAsMeta"
+        static let clearBeforeRun = "run.clearTerminal"
+        static let errorNotifications = "run.errorNotifications"
+        static let notificationSeconds = "run.notificationSeconds"
+    }
+
+    enum Appearance: String, CaseIterable, Identifiable {
+        case system, light, dark
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .system: "System"
+            case .light: "Light"
+            case .dark: "Dark"
+            }
+        }
+    }
+
+    static var defaults: [String: Any] { [
+        Key.appearance: Appearance.system.rawValue,
+        Key.fontName: "",
+        Key.fontSize: 13.0,
+        Key.tabSize: 4,
+        Key.insertSpaces: true,
+        Key.autoClosePairs: true,
+        Key.suggestOnType: true,
+        Key.lineNumbers: true,
+        Key.terminalFontSize: 12.0,
+        Key.optionAsMeta: false,
+        Key.clearBeforeRun: false,
+        Key.errorNotifications: true,
+        Key.notificationSeconds: 8.0,
+    ] }
+
+    static let fontSizes: ClosedRange<Double> = 9...32
+    static let notificationRange: ClosedRange<Double> = 3...30
+
+    private static var store: UserDefaults { .standard }
+
+    static func register() { store.register(defaults: defaults) }
+
+    static var appearance: Appearance { Appearance(rawValue: store.string(forKey: Key.appearance) ?? "") ?? .system }
+    /// Empty means the system monospaced font (SF Mono).
+    static var fontName: String { store.string(forKey: Key.fontName) ?? "" }
+    static var fontSize: Double { clamp(store.double(forKey: Key.fontSize), fontSizes, fallback: 13) }
+    static var tabSize: Int { clamp(store.integer(forKey: Key.tabSize), 1...8, fallback: 4) }
+    static var insertSpaces: Bool { store.bool(forKey: Key.insertSpaces) }
+    static var autoClosePairs: Bool { store.bool(forKey: Key.autoClosePairs) }
+    static var suggestOnType: Bool { store.bool(forKey: Key.suggestOnType) }
+    static var lineNumbers: Bool { store.bool(forKey: Key.lineNumbers) }
+    static var terminalFontSize: Double { clamp(store.double(forKey: Key.terminalFontSize), fontSizes, fallback: 12) }
+    static var optionAsMeta: Bool { store.bool(forKey: Key.optionAsMeta) }
+    static var clearBeforeRun: Bool { store.bool(forKey: Key.clearBeforeRun) }
+    static var errorNotifications: Bool { store.bool(forKey: Key.errorNotifications) }
+    static var notificationSeconds: Double {
+        clamp(store.double(forKey: Key.notificationSeconds), notificationRange, fallback: 8)
+    }
+
+    /// The editor font: the chosen family if it's installed, else SF Mono.
+    static func editorFont(size: Double = fontSize) -> NSFont {
+        if !fontName.isEmpty, let font = NSFont(name: fontName, size: size)
+            ?? NSFontManager.shared.font(withFamily: fontName, traits: [], weight: 5, size: size) {
+            return font
+        }
+        return .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// Installed fixed-width font families, for the Settings picker.
+    static func monospacedFamilies() -> [String] {
+        let manager = NSFontManager.shared
+        let fixed = Set(manager.availableFontNames(with: .fixedPitchFontMask) ?? [])
+        return manager.availableFontFamilies.filter { family in
+            guard !family.hasPrefix("."), let members = manager.availableMembers(ofFontFamily: family) else { return false }
+            return members.contains { ($0.first as? String).map(fixed.contains) ?? false }
+        }
+    }
+
+    @MainActor static func applyAppearance() {
+        switch appearance {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private static func clamp<T: Comparable>(_ value: T, _ range: ClosedRange<T>, fallback: T) -> T {
+        range.contains(value) ? value : fallback
+    }
+}
+
+/// Tells interested parts of the app when a setting they use changed. `UserDefaults` posts a change for every
+/// write (terminal height, recent folders…), so this compares a snapshot and only fires on real changes.
+@MainActor
+final class PreferencesObserver {
+    static let shared = PreferencesObserver()
+
+    struct Snapshot: Equatable {
+        var appearance = Preferences.appearance
+        var fontName = Preferences.fontName
+        var fontSize = Preferences.fontSize
+        var tabSize = Preferences.tabSize
+        var insertSpaces = Preferences.insertSpaces
+        var lineNumbers = Preferences.lineNumbers
+        var terminalFontSize = Preferences.terminalFontSize
+        var optionAsMeta = Preferences.optionAsMeta
+    }
+
+    static let didChange = Notification.Name("UlnaPreferencesDidChange")
+
+    private var last = Snapshot()
+    private var observer: NSObjectProtocol?
+
+    func start() {
+        guard observer == nil else { return }
+        Preferences.applyAppearance()
+        last = Snapshot()
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.check() }
+        }
+    }
+
+    private func check() {
+        let now = Snapshot()
+        guard now != last else { return }
+        if now.appearance != last.appearance { Preferences.applyAppearance() }
+        last = now
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
+    }
+}

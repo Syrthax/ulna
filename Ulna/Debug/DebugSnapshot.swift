@@ -1,0 +1,63 @@
+#if DEBUG
+import AppKit
+
+/// Debug builds only: `-UlnaDebugSnapshot /path/prefix` writes `<prefix>.png` (the window drawn by AppKit
+/// itself, so no Screen Recording permission is needed) and `<prefix>.txt` (editor view frames) after launch.
+@MainActor
+enum DebugSnapshot {
+    static func scheduleIfRequested() {
+        guard let prefix = UserDefaults.standard.string(forKey: "UlnaDebugSnapshot") else { return }
+        let delay = UserDefaults.standard.double(forKey: "UlnaDebugSnapshotDelay")
+        DispatchQueue.main.asyncAfter(deadline: .now() + (delay > 0 ? delay : 4)) {
+            capture(prefix: prefix)
+        }
+    }
+
+    /// `CGWindowListCreateImage` is unavailable to Swift in new SDKs but still exported; debug use only.
+    private static func windowImage(_ number: Int) -> CGImage? {
+        typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        guard let handle = dlopen(nil, RTLD_NOW), let symbol = dlsym(handle, "CGWindowListCreateImage") else { return nil }
+        let create = unsafeBitCast(symbol, to: Create.self)
+        // optionIncludingWindow = 8; imageBoundsIgnoreFraming = 1 | bestResolution = 8
+        return create(.null, 8, UInt32(number), 1 | 8)?.takeRetainedValue()
+    }
+
+    static func capture(prefix: String) {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }),
+              let frameView = window.contentView?.superview else { return }
+        // Window-server image of our own window (includes glass and layer-backed text); no permission needed.
+        if let image = windowImage(window.windowNumber) {
+            let rep = NSBitmapImageRep(cgImage: image)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: prefix + ".png"))
+        } else if let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) {
+            frameView.cacheDisplay(in: frameView.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: prefix + ".png"))
+        }
+        // Popups (suggestions, etc.) and sheets are separate windows: save each one too.
+        let extras = NSApp.windows.filter { $0.isVisible && $0 !== window && $0.frame.width > 40 }
+        for (number, panel) in extras.enumerated() {
+            if let image = windowImage(panel.windowNumber) {
+                let rep = NSBitmapImageRep(cgImage: image)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: prefix + "-panel\(number).png"))
+            }
+        }
+        var lines: [String] = ["window \(window.frame)"]
+        func walk(_ view: NSView, depth: Int) {
+            let name = String(describing: type(of: view))
+            let interesting = ["Editor", "Completion", "Glass", "Hosting"].contains { name.contains($0) }
+            if view is NSScrollView || view is NSTextView || view is NSRulerView || interesting {
+                var line = String(repeating: "  ", count: depth) + "\(name) frame=\(view.frame) hidden=\(view.isHidden)"
+                if let textView = view as? NSTextView {
+                    line += " len=\(textView.string.count) container=\(textView.textContainer?.size ?? .zero)"
+                    line += " visible=\(textView.visibleRect) textColor=\(String(describing: textView.textColor))"
+                }
+                lines.append(line)
+            }
+            for subview in view.subviews { walk(subview, depth: depth + 1) }
+        }
+        walk(frameView, depth: 0)
+        try? lines.joined(separator: "\n").write(toFile: prefix + ".txt", atomically: true, encoding: .utf8)
+    }
+}
+#endif

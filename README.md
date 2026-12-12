@@ -1,0 +1,81 @@
+# Ulna
+
+A native macOS code editor, written in Swift, with a Liquid Glass interface and support for VS Code extensions.
+
+> **Status: beta (v0.1.0-beta).** Ulna is usable for everyday editing, but it is early software. Expect rough edges, and see [Limitations](#limitations) for what does not work yet.
+
+No Electron and no web view for the editor: the window, text engine, sidebar, tabs and terminal are AppKit and SwiftUI. Chrome (sidebar, toolbar, tab bar, status pills, popups) uses Liquid Glass; the editing surface itself is opaque so text stays easy to read.
+
+## Features
+
+- **Editor**: TextKit 2 `NSTextView` with line numbers, find, tabs, atomic saves, unsaved-change and external-change handling, and Markdown / SVG preview.
+- **Explorer**: lazy file tree with inline new file / folder / rename, move to Trash, and file search.
+- **Language servers**: completions, hover data and diagnostics from servers found on your `PATH` (for example `clangd`, `sourcekit-lsp`, `pyright`, `gopls`, `rust-analyzer`). Servers run in separate supervised processes: if one crashes it is restarted, and the app is not affected.
+- **Suggestions**: a native popup with fuzzy matching, recency ranking, snippets, commit characters and a details pane. It falls back to words from the document when no server is available.
+- **Source Control** sidebar: branch switching, stage / unstage / discard, commit, pull / push / fetch, stashes and recent history. For GitHub remotes it also lists open pull requests and issues (needs the [GitHub CLI](https://cli.github.com), `gh`).
+- **Extensions** sidebar: search and install from [Open VSX](https://open-vsx.org), with README pages, a pausable download ring, update and uninstall.
+- **Extension host**: installed extensions run in a Node.js process (see [Extensions](#extensions)).
+- **Run & Debug** sidebar: run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
+- **Integrated terminal** (SwiftTerm), command palette (⇧⌘P), go to file (⌘P) and go to line (⌃G).
+
+## Requirements
+
+- macOS 26 (Tahoe) or later. Liquid Glass needs it.
+- Optional: Node.js 18 or newer on your `PATH` to run extensions. (Bundling Node into the app is planned.)
+- Optional: `git` for Source Control, and `gh` for pull requests and issues.
+
+## Install
+
+1. Download `Ulna-0.1.0-beta-macOS.zip` from the [latest release](../../releases).
+2. Unzip it and move **Ulna.app** to `/Applications`.
+3. The beta is **not notarized**, so macOS will refuse to open it the first time. Either right-click the app and choose **Open**, or run:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Ulna.app
+   ```
+
+## Extensions
+
+Ulna installs extensions from Open VSX and runs them in its own extension host: a Node.js process (`Ulna/ExtensionHost/host.js`) that provides a subset of the `vscode` API and talks to the app over JSON-RPC.
+
+Supported today: commands (also shown in the command palette), information / warning / error messages with buttons, quick picks and input boxes, status bar items, output channels, diagnostics, workspace and document events, configuration, global and workspace state, completion and hover providers (served to the app, but not yet shown in the editor UI), and opening files.
+
+If the host crashes it restarts with backoff and replays the open documents. After repeated crashes it stays off and says so in the Run & Debug sidebar.
+
+The Microsoft Visual Studio Marketplace is not used: its terms limit it to Microsoft's own products.
+
+## Limitations
+
+- Extension support is partial. Webviews, tree views, terminals, debuggers, source control providers, notebooks and the language-model APIs are not implemented; extensions that need them load but those parts do nothing. Extensions that bundle their own language server may work, others may not.
+- Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
+- There is no step-through debugger yet (no breakpoints or variables), and no syntax highlighting beyond the built-in tokenizer.
+- Source Control has no diff view yet: clicking a changed file opens it.
+- Unsigned and not notarized.
+
+## Build from source
+
+```sh
+brew install xcodegen swiftlint
+xcodegen generate                       # Ulna.xcodeproj is generated, not committed
+xcodebuild -scheme Ulna -configuration Debug -derivedDataPath build/dd build
+(cd Packages/UlnaKit && swift test)     # core, LSP and extension host tests
+```
+
+The extension host tests need Node.js 18+ and skip themselves without it. The `clangd` integration test needs `clangd`.
+
+## Project layout
+
+| Path | What |
+|---|---|
+| `Ulna/` | The app: window, editor, sidebar, Git, extensions, run, terminal |
+| `Ulna/ExtensionHost/host.js` | The Node extension host |
+| `Packages/UlnaKit/UlnaCore` | Text positions, files, syntax tokenizer, run planning, Git and Open VSX clients |
+| `Packages/UlnaKit/UlnaLSP` | JSON-RPC, language server client and supervision |
+| `Packages/UlnaKit/UlnaHost` | Extension host client, supervision and Node discovery |
+| `UlnaUITests/` | Real-window UI tests |
+
+Rules the code follows: no `!`, `try!` or `fatalError` (SwiftLint enforces it); every range conversion goes through `TextPosition`; third-party code (language servers, extensions) always runs in a separate process.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

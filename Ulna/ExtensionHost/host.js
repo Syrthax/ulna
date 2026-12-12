@@ -1,0 +1,570 @@
+'use strict';
+// Ulna extension host: runs VS Code extensions in a Node process and talks to the app over stdio
+// (JSON-RPC 2.0 with Content-Length framing, like LSP). It provides a subset of the `vscode` API;
+// anything unsupported fails soft (a no-op or a rejected promise), it never takes the host down.
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const Module = require('module');
+const { pathToFileURL, fileURLToPath } = require('url');
+
+// ---------------------------------------------------------------- transport
+const rawWrite = process.stdout.write.bind(process.stdout);
+let pendingId = 1;
+const pending = new Map();
+
+function send(message) {
+  const body = Buffer.from(JSON.stringify(message), 'utf8');
+  rawWrite(`Content-Length: ${body.length}\r\n\r\n`);
+  rawWrite(body);
+}
+const notify = (method, params) => send({ jsonrpc: '2.0', method, params });
+function request(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = pendingId++;
+    pending.set(id, { resolve, reject });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
+function log(channel, text) { notify('output/append', { channel, text: String(text) }); }
+
+// Extensions love console.log; stdout carries the protocol, so route it to the log.
+const fmt = (args) => args.map((a) => (typeof a === 'string' ? a : require('util').inspect(a))).join(' ');
+for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => log('Extension Host', fmt(args));
+process.stdout.write = (chunk) => { log('Extension Host', chunk.toString()); return true; };
+process.on('uncaughtException', (error) => log('Extension Host', `Uncaught: ${error && error.stack || error}`));
+process.on('unhandledRejection', (error) => log('Extension Host', `Unhandled rejection: ${error && error.stack || error}`));
+
+let inbox = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  inbox = Buffer.concat([inbox, chunk]);
+  for (;;) {
+    const end = inbox.indexOf('\r\n\r\n');
+    if (end < 0) return;
+    const match = /Content-Length: *(\d+)/i.exec(inbox.subarray(0, end).toString('utf8'));
+    if (!match) { inbox = inbox.subarray(end + 4); continue; }
+    const length = Number(match[1]);
+    if (inbox.length < end + 4 + length) return;
+    const body = inbox.subarray(end + 4, end + 4 + length).toString('utf8');
+    inbox = inbox.subarray(end + 4 + length);
+    try { dispatch(JSON.parse(body)); } catch (error) { log('Extension Host', `Bad message: ${error.message}`); }
+  }
+});
+process.stdin.on('end', () => shutdown().then(() => process.exit(0)));
+
+async function dispatch(message) {
+  if (message.method === undefined) {
+    const waiter = pending.get(message.id);
+    if (!waiter) return;
+    pending.delete(message.id);
+    if (message.error) waiter.reject(new Error(message.error.message)); else waiter.resolve(message.result);
+    return;
+  }
+  const handler = handlers[message.method];
+  if (message.id === undefined) { if (handler) { try { await handler(message.params || {}); } catch (e) { log('Extension Host', `${message.method}: ${e.stack || e}`); } } return; }
+  if (!handler) { send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } }); return; }
+  try {
+    const result = await handler(message.params || {});
+    send({ jsonrpc: '2.0', id: message.id, result: result === undefined ? null : result });
+  } catch (error) {
+    send({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: String(error && error.message || error) } });
+  }
+}
+
+// ---------------------------------------------------------------- vscode API: basic types
+class Disposable {
+  constructor(callOnDispose) { this._dispose = callOnDispose; }
+  dispose() { const f = this._dispose; this._dispose = undefined; if (f) f(); }
+  static from(...items) { return new Disposable(() => items.forEach((i) => i && i.dispose && i.dispose())); }
+}
+class EventEmitter {
+  constructor() { this._listeners = new Set(); this.event = (listener, thisArgs, disposables) => {
+    const bound = thisArgs ? listener.bind(thisArgs) : listener;
+    this._listeners.add(bound);
+    const d = new Disposable(() => this._listeners.delete(bound));
+    if (Array.isArray(disposables)) disposables.push(d);
+    return d;
+  }; }
+  fire(data) { for (const l of [...this._listeners]) { try { l(data); } catch (e) { log('Extension Host', `Listener error: ${e.stack || e}`); } } }
+  dispose() { this._listeners.clear(); }
+}
+class Uri {
+  constructor(scheme, authority, p, query, fragment) { this.scheme = scheme; this.authority = authority || ''; this.path = p || ''; this.query = query || ''; this.fragment = fragment || ''; }
+  static file(p) { return new Uri('file', '', path.resolve(p).split(path.sep).join('/'), '', ''); }
+  static parse(value) {
+    if (/^[a-zA-Z][\w+.-]*:\/\//.test(value) || /^[a-zA-Z][\w+.-]*:/.test(value) && !/^[a-zA-Z]:[\\/]/.test(value)) {
+      try { const u = new URL(value); return new Uri(u.protocol.slice(0, -1), u.host, decodeURIComponent(u.pathname), u.search.slice(1), u.hash.slice(1)); } catch (_) { /* fall through */ }
+    }
+    return Uri.file(value);
+  }
+  static joinPath(base, ...parts) { return base.with({ path: path.posix.join(base.path, ...parts) }); }
+  static from(c) { return new Uri(c.scheme, c.authority, c.path, c.query, c.fragment); }
+  get fsPath() { return this.scheme === 'file' ? decodeURIComponent(this.path) : this.path; }
+  with(c) { return new Uri(c.scheme ?? this.scheme, c.authority ?? this.authority, c.path ?? this.path, c.query ?? this.query, c.fragment ?? this.fragment); }
+  toString() {
+    if (this.scheme === 'file') return pathToFileURL(this.fsPath).toString();
+    return `${this.scheme}://${this.authority}${this.path}${this.query ? '?' + this.query : ''}${this.fragment ? '#' + this.fragment : ''}`;
+  }
+  toJSON() { return { scheme: this.scheme, authority: this.authority, path: this.path, query: this.query, fragment: this.fragment, fsPath: this.fsPath }; }
+}
+class Position {
+  constructor(line, character) { this.line = line; this.character = character; }
+  isBefore(o) { return this.compareTo(o) < 0; } isBeforeOrEqual(o) { return this.compareTo(o) <= 0; }
+  isAfter(o) { return this.compareTo(o) > 0; } isAfterOrEqual(o) { return this.compareTo(o) >= 0; } isEqual(o) { return this.compareTo(o) === 0; }
+  compareTo(o) { return this.line - o.line || this.character - o.character; }
+  translate(dl = 0, dc = 0) { return new Position(this.line + (dl.line ?? dl), this.character + (dl.character ?? dc)); }
+  with(line = this.line, character = this.character) { return new Position(line, character); }
+}
+class Range {
+  constructor(a, b, c, d) {
+    const [s, e] = typeof a === 'number' ? [new Position(a, b), new Position(c, d)] : [a, b];
+    const swap = s.compareTo(e) > 0; this.start = swap ? e : s; this.end = swap ? s : e;
+  }
+  get isEmpty() { return this.start.isEqual(this.end); } get isSingleLine() { return this.start.line === this.end.line; }
+  contains(x) { return x instanceof Range ? this.contains(x.start) && this.contains(x.end) : x.compareTo(this.start) >= 0 && x.compareTo(this.end) <= 0; }
+  isEqual(o) { return this.start.isEqual(o.start) && this.end.isEqual(o.end); }
+  intersection(o) { const s = this.start.isAfter(o.start) ? this.start : o.start; const e = this.end.isBefore(o.end) ? this.end : o.end; return s.isAfter(e) ? undefined : new Range(s, e); }
+  union(o) { return new Range(this.start.isBefore(o.start) ? this.start : o.start, this.end.isAfter(o.end) ? this.end : o.end); }
+  with(s = this.start, e = this.end) { return new Range(s, e); }
+}
+class Selection extends Range {
+  constructor(a, b, c, d) { super(a, b, c, d); const anchor = typeof a === 'number' ? new Position(a, b) : a; const active = typeof a === 'number' ? new Position(c, d) : b; this.anchor = anchor; this.active = active; }
+  get isReversed() { return this.anchor.isAfter(this.active); }
+}
+class Location { constructor(uri, range) { this.uri = uri; this.range = range; } }
+class MarkdownString {
+  constructor(value = '', supportThemeIcons = false) { this.value = value; this.supportThemeIcons = supportThemeIcons; this.isTrusted = false; this.supportHtml = false; }
+  appendText(t) { this.value += t.replace(/[\\`*_{}[\]()#+\-.!]/g, '\\$&'); return this; }
+  appendMarkdown(t) { this.value += t; return this; } appendCodeblock(code, lang = '') { this.value += `\n\`\`\`${lang}\n${code}\n\`\`\`\n`; return this; }
+}
+class Hover { constructor(contents, range) { this.contents = Array.isArray(contents) ? contents : [contents]; this.range = range; } }
+class ThemeColor { constructor(id) { this.id = id; } }
+class ThemeIcon { constructor(id, color) { this.id = id; this.color = color; } }
+class TextEdit {
+  constructor(range, newText) { this.range = range; this.newText = newText; }
+  static replace(range, t) { return new TextEdit(range, t); } static insert(p, t) { return new TextEdit(new Range(p, p), t); } static delete(r) { return new TextEdit(r, ''); }
+}
+class CompletionItem { constructor(label, kind) { this.label = label; this.kind = kind; } }
+class CompletionList { constructor(items = [], isIncomplete = false) { this.items = items; this.isIncomplete = isIncomplete; } }
+class Diagnostic { constructor(range, message, severity = 0) { this.range = range; this.message = message; this.severity = severity; } }
+class CancellationTokenSource {
+  constructor() { this._emitter = new EventEmitter(); this.token = { isCancellationRequested: false, onCancellationRequested: this._emitter.event }; }
+  cancel() { if (!this.token.isCancellationRequested) { this.token.isCancellationRequested = true; this._emitter.fire(); } } dispose() { this._emitter.dispose(); }
+}
+class WorkspaceEdit { constructor() { this.edits = []; } replace(uri, range, text) { this.edits.push({ uri, range, text }); } insert(uri, p, t) { this.replace(uri, new Range(p, p), t); } delete(uri, r) { this.replace(uri, r, ''); } }
+class RelativePattern { constructor(base, pattern) { this.base = typeof base === 'string' ? base : (base.uri ? base.uri.fsPath : base.fsPath); this.pattern = pattern; } }
+class SnippetString { constructor(value = '') { this.value = value; } appendText(t) { this.value += t; return this; } appendTabstop(n = 0) { this.value += `$${n}`; return this; } appendPlaceholder(v, n = 1) { this.value += `\${${n}:${typeof v === 'string' ? v : ''}}`; return this; } }
+class CodeAction { constructor(title, kind) { this.title = title; this.kind = kind; } }
+class DocumentLink { constructor(range, target) { this.range = range; this.target = target; } }
+class SymbolInformation { constructor(name, kind, container, location) { this.name = name; this.kind = kind; this.containerName = container; this.location = location; } }
+class FileSystemError extends Error {
+  static FileNotFound(m) { const e = new FileSystemError(String(m)); e.code = 'FileNotFound'; return e; } static FileExists(m) { const e = new FileSystemError(String(m)); e.code = 'FileExists'; return e; }
+  static NoPermissions(m) { const e = new FileSystemError(String(m)); e.code = 'NoPermissions'; return e; } static Unavailable(m) { const e = new FileSystemError(String(m)); e.code = 'Unavailable'; return e; }
+}
+const enumOf = (names, start = 0) => { const o = {}; names.forEach((n, i) => { o[n] = i + start; o[i + start] = n; }); return o; };
+const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3, 0: 'Error', 1: 'Warning', 2: 'Information', 3: 'Hint' };
+const CompletionItemKind = enumOf(['Text', 'Method', 'Function', 'Constructor', 'Field', 'Variable', 'Class', 'Interface', 'Module', 'Property', 'Unit', 'Value', 'Enum', 'Keyword', 'Snippet', 'Color', 'File', 'Reference', 'Folder', 'EnumMember', 'Constant', 'Struct', 'Event', 'Operator', 'TypeParameter']);
+const SymbolKind = enumOf(['File', 'Module', 'Namespace', 'Package', 'Class', 'Method', 'Property', 'Field', 'Constructor', 'Enum', 'Interface', 'Function', 'Variable', 'Constant', 'String', 'Number', 'Boolean', 'Array', 'Object', 'Key', 'Null', 'EnumMember', 'Struct', 'Event', 'Operator', 'TypeParameter']);
+const StatusBarAlignment = { Left: 1, Right: 2 };
+const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
+const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 };
+const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 };
+const EndOfLine = { LF: 1, CRLF: 2 };
+const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
+const ExtensionMode = { Production: 1, Development: 2, Test: 3 };
+const UIKind = { Desktop: 1, Web: 2 };
+const TextDocumentSaveReason = { Manual: 1, AfterDelay: 2, FocusOut: 3 };
+const CompletionTriggerKind = { Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 };
+
+// ---------------------------------------------------------------- state
+const state = {
+  root: null, extensionsRoot: null, dataRoot: os.tmpdir(), settings: {}, extensions: [], documents: new Map(), started: false,
+};
+const commandsMap = new Map();
+const providers = { completion: [], hover: [], definition: [] };
+const emitters = {
+  openDoc: new EventEmitter(), changeDoc: new EventEmitter(), closeDoc: new EventEmitter(), saveDoc: new EventEmitter(),
+  config: new EventEmitter(), activeEditor: new EventEmitter(), folders: new EventEmitter(), extensions: new EventEmitter(),
+};
+const outputChannels = new Map();
+let statusItemCounter = 0;
+
+// ---------------------------------------------------------------- documents
+function makeDocument(info) {
+  const uri = Uri.parse(info.uri);
+  const doc = {
+    uri, fileName: uri.fsPath, isUntitled: false, languageId: info.languageId, version: info.version, isDirty: false, isClosed: false, eol: EndOfLine.LF,
+    _text: info.text, _lines: null,
+    get lineCount() { return this._split().length; },
+    _split() { return this._lines || (this._lines = this._text.split(/\r\n|\r|\n/)); },
+    getText(range) { if (!range) return this._text; const lines = this._split(); const s = this.offsetAt(range.start); const e = this.offsetAt(range.end); void lines; return this._text.slice(s, e); },
+    lineAt(arg) {
+      const line = typeof arg === 'number' ? arg : arg.line; const lines = this._split();
+      if (line < 0 || line >= lines.length) throw new Error('Illegal value for `line`');
+      const text = lines[line]; const first = text.search(/\S|$/);
+      return { lineNumber: line, text, range: new Range(line, 0, line, text.length), rangeIncludingLineBreak: new Range(line, 0, line + 1, 0), firstNonWhitespaceCharacterIndex: first, isEmptyOrWhitespace: first === text.length };
+    },
+    offsetAt(p) { const lines = this._split(); let offset = 0; const eolLen = this._text.includes('\r\n') ? 2 : 1; for (let i = 0; i < Math.min(p.line, lines.length); i++) offset += lines[i].length + eolLen; return Math.min(offset + p.character, this._text.length); },
+    positionAt(offset) { const lines = this._split(); const eolLen = this._text.includes('\r\n') ? 2 : 1; let remaining = Math.max(0, Math.min(offset, this._text.length)); for (let i = 0; i < lines.length; i++) { if (remaining <= lines[i].length) return new Position(i, remaining); remaining -= lines[i].length + eolLen; } return new Position(lines.length - 1, lines[lines.length - 1].length); },
+    validateRange(r) { return r; }, validatePosition(p) { return p; },
+    getWordRangeAtPosition(p, regex = /(-?\d*\.\d\w*)|([^\`\~\!\@\#\%\^\&\*\(\)\-\=\+\[\{\]\}\\\|\;\:\'\"\,\.\<\>\/\?\s]+)/g) {
+      const text = this.lineAt(p.line).text; const re = new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : regex.flags + 'g'); let m;
+      while ((m = re.exec(text))) { if (m.index <= p.character && p.character <= m.index + m[0].length) return new Range(p.line, m.index, p.line, m.index + m[0].length); if (m[0].length === 0) re.lastIndex++; }
+      return undefined;
+    },
+    save() { return Promise.resolve(false); },
+  };
+  return doc;
+}
+function documentFor(uriString) { return state.documents.get(Uri.parse(uriString).toString()); }
+
+// ---------------------------------------------------------------- configuration
+function settingValue(key) {
+  if (Object.prototype.hasOwnProperty.call(state.settings, key)) return { found: true, value: state.settings[key] };
+  for (const ext of state.extensions) {
+    const props = (ext.packageJSON.contributes && ext.packageJSON.contributes.configuration) || {};
+    for (const block of Array.isArray(props) ? props : [props]) {
+      const spec = block.properties && block.properties[key];
+      if (spec && 'default' in spec) return { found: true, value: spec.default, isDefault: true };
+    }
+  }
+  return { found: false };
+}
+function getConfiguration(section) {
+  const prefix = section ? section + '.' : '';
+  const lookup = (key) => {
+    const direct = settingValue(prefix + key);
+    if (direct.found) return direct;
+    // A request for a parent key ("a") when only "a.b" is defined: build the object.
+    const full = prefix + key; const result = {}; let any = false;
+    const keys = new Set(Object.keys(state.settings));
+    for (const ext of state.extensions) { const c = ext.packageJSON.contributes && ext.packageJSON.contributes.configuration; for (const block of Array.isArray(c) ? c : c ? [c] : []) Object.keys(block.properties || {}).forEach((k) => keys.add(k)); }
+    for (const k of keys) if (k.startsWith(full + '.')) { result[k.slice(full.length + 1)] = settingValue(k).value; any = true; }
+    return any ? { found: true, value: result } : { found: false };
+  };
+  return {
+    get: (key, fallback) => { const r = lookup(key); return r.found ? r.value : fallback; },
+    has: (key) => lookup(key).found,
+    inspect: (key) => { const r = lookup(key); return r.found ? { key: prefix + key, defaultValue: r.isDefault ? r.value : undefined, globalValue: r.isDefault ? undefined : r.value } : undefined; },
+    update: async (key, value) => { state.settings[prefix + key] = value; notify('configuration/update', { key: prefix + key, value }); emitters.config.fire({ affectsConfiguration: (s) => (prefix + key).startsWith(s) }); },
+  };
+}
+
+// ---------------------------------------------------------------- vscode namespaces
+function stubNamespace(name) {
+  const make = () => new Proxy(function () {}, {
+    get(_t, prop) {
+      if (prop === 'then' || prop === Symbol.toPrimitive) return undefined;
+      if (typeof prop === 'symbol') return undefined;
+      if (/^on[A-Z]/.test(prop)) return (listener) => new Disposable(() => {});
+      return make();
+    },
+    apply(_t, _this, args) { return new Disposable(() => {}); },
+  });
+  return new Proxy({}, { get(_t, prop) {
+    if (typeof prop === 'symbol' || prop === 'then') return undefined;
+    if (/^on[A-Z]/.test(prop)) return () => new Disposable(() => {});
+    if (/^(register|create|set)/.test(prop)) return () => make();
+    return (...args) => { log('Extension Host', `vscode.${name}.${prop} is not supported in Ulna yet`); return Promise.resolve(undefined); };
+  } });
+}
+
+function itemsFromArgs(args) { return args.filter((a) => typeof a === 'string' || (a && typeof a.title === 'string')); }
+async function showMessage(severity, message, args) {
+  const items = itemsFromArgs(args);
+  const picked = await request('window/showMessage', { severity, message: String(message), items: items.map((i) => (typeof i === 'string' ? i : i.title)) });
+  if (picked == null) return undefined;
+  return items.find((i) => (typeof i === 'string' ? i : i.title) === picked);
+}
+
+function createStatusBarItem(a, b, c) {
+  const id = `status-${++statusItemCounter}`;
+  const [alignment, priority] = typeof a === 'string' ? [b, c] : [a, b];
+  const item = { id, alignment: alignment ?? StatusBarAlignment.Left, priority: priority ?? 0, text: '', tooltip: undefined, command: undefined, name: undefined, color: undefined, backgroundColor: undefined, accessibilityInformation: undefined, _visible: false };
+  const push = () => notify('statusBar/update', { id, text: item.text, tooltip: typeof item.tooltip === 'object' && item.tooltip ? item.tooltip.value : item.tooltip, command: typeof item.command === 'object' && item.command ? item.command.command : item.command, alignment: item.alignment, priority: item.priority, visible: item._visible });
+  const proxy = new Proxy(item, { set(target, prop, value) { target[prop] = value; if (['text', 'tooltip', 'command', 'alignment', 'priority'].includes(prop)) push(); return true; } });
+  item.show = () => { item._visible = true; push(); }; item.hide = () => { item._visible = false; push(); };
+  item.dispose = () => { item._visible = false; notify('statusBar/remove', { id }); };
+  return proxy;
+}
+
+function createOutputChannel(name) {
+  const channel = { name, append: (t) => log(name, t), appendLine: (t) => log(name, t + '\n'), replace: (t) => log(name, t), clear() {}, show() {}, hide() {}, dispose() {}, trace: (t) => log(name, t + '\n'), debug: (t) => log(name, t + '\n'), info: (t) => log(name, t + '\n'), warn: (t) => log(name, t + '\n'), error: (t) => log(name, t + '\n'), logLevel: 2, onDidChangeLogLevel: new EventEmitter().event };
+  outputChannels.set(name, channel); return channel;
+}
+
+const commands = {
+  registerCommand(id, callback, thisArg) { commandsMap.set(id, thisArg ? callback.bind(thisArg) : callback); notify('commands/registered', { command: id }); return new Disposable(() => commandsMap.delete(id)); },
+  registerTextEditorCommand(id, callback, thisArg) { return commands.registerCommand(id, (...args) => callback.call(thisArg, undefined, undefined, ...args)); },
+  async executeCommand(id, ...args) {
+    if (commandsMap.has(id)) return commandsMap.get(id)(...args);
+    await activateByEvent(`onCommand:${id}`);
+    if (commandsMap.has(id)) return commandsMap.get(id)(...args);
+    return request('commands/executeBuiltin', { command: id, args });
+  },
+  async getCommands() { return [...commandsMap.keys()]; },
+};
+
+const window = {
+  showInformationMessage: (m, ...a) => showMessage('info', m, a), showWarningMessage: (m, ...a) => showMessage('warning', m, a), showErrorMessage: (m, ...a) => showMessage('error', m, a),
+  createOutputChannel, createStatusBarItem,
+  setStatusBarMessage(text, hideAfter) { const item = createStatusBarItem(StatusBarAlignment.Left, 1000); item.text = String(text); item.show(); let timer; if (typeof hideAfter === 'number') timer = setTimeout(() => item.dispose(), hideAfter); return new Disposable(() => { clearTimeout(timer); item.dispose(); }); },
+  async showQuickPick(items, options) { const list = await items; const labels = list.map((i) => (typeof i === 'string' ? i : i.label)); const picked = await request('window/showQuickPick', { items: labels, placeHolder: options && options.placeHolder, canPickMany: !!(options && options.canPickMany) }); if (picked == null) return undefined; return options && options.canPickMany ? picked.map((l) => list[labels.indexOf(l)]) : list[labels.indexOf(picked)]; },
+  async showInputBox(options) { const v = await request('window/showInputBox', { prompt: options && options.prompt, value: options && options.value, placeHolder: options && options.placeHolder }); return v == null ? undefined : v; },
+  async showTextDocument(arg) { const uri = arg && arg.uri ? arg.uri : arg; await request('window/openDocument', { uri: uri.toString() }); return undefined; },
+  async withProgress(options, task) { const token = new CancellationTokenSource().token; return task({ report() {} }, token); },
+  activeTextEditor: undefined, visibleTextEditors: [], activeTerminal: undefined, terminals: [], state: { focused: true },
+  onDidChangeActiveTextEditor: emitters.activeEditor.event, onDidChangeVisibleTextEditors: new EventEmitter().event, onDidChangeTextEditorSelection: new EventEmitter().event,
+  onDidChangeWindowState: new EventEmitter().event, onDidOpenTerminal: new EventEmitter().event, onDidCloseTerminal: new EventEmitter().event,
+  createTerminal() { log('Extension Host', 'vscode.window.createTerminal is not supported in Ulna yet'); return { name: 'unsupported', sendText() {}, show() {}, hide() {}, dispose() {}, processId: Promise.resolve(undefined) }; },
+  createTextEditorDecorationType() { return { key: 'decoration', dispose() {} }; },
+  createWebviewPanel() { throw new Error('Webviews are not supported in Ulna yet'); },
+  registerTreeDataProvider() { return new Disposable(() => {}); }, createTreeView() { return { dispose() {}, onDidChangeSelection: new EventEmitter().event, onDidChangeVisibility: new EventEmitter().event, onDidExpandElement: new EventEmitter().event, onDidCollapseElement: new EventEmitter().event, reveal: async () => {}, selection: [], visible: false }; },
+  registerWebviewViewProvider() { return new Disposable(() => {}); }, registerCustomEditorProvider() { return new Disposable(() => {}); }, registerUriHandler() { return new Disposable(() => {}); },
+};
+
+const workspace = {
+  get workspaceFolders() { return state.root ? [{ uri: Uri.file(state.root), name: path.basename(state.root), index: 0 }] : undefined; },
+  get rootPath() { return state.root || undefined; },
+  get name() { return state.root ? path.basename(state.root) : undefined; },
+  get textDocuments() { return [...state.documents.values()]; },
+  isTrusted: true, notebookDocuments: [],
+  getConfiguration, onDidChangeConfiguration: emitters.config.event,
+  onDidOpenTextDocument: emitters.openDoc.event, onDidChangeTextDocument: emitters.changeDoc.event, onDidCloseTextDocument: emitters.closeDoc.event, onDidSaveTextDocument: emitters.saveDoc.event,
+  onWillSaveTextDocument: new EventEmitter().event, onDidChangeWorkspaceFolders: emitters.folders.event, onDidGrantWorkspaceTrust: new EventEmitter().event,
+  onDidCreateFiles: new EventEmitter().event, onDidDeleteFiles: new EventEmitter().event, onDidRenameFiles: new EventEmitter().event,
+  getWorkspaceFolder(uri) { return state.root && uri.fsPath.startsWith(state.root) ? workspace.workspaceFolders[0] : undefined; },
+  asRelativePath(p, includeFolder) { const full = typeof p === 'string' ? p : p.fsPath; if (!state.root || !full.startsWith(state.root + '/')) return full; const rel = full.slice(state.root.length + 1); return includeFolder ? `${path.basename(state.root)}/${rel}` : rel; },
+  async openTextDocument(arg) {
+    const uri = typeof arg === 'string' ? Uri.file(arg) : arg && arg.scheme ? arg : arg && arg.uri;
+    if (!uri) throw new Error('Untitled documents are not supported');
+    const open = state.documents.get(uri.toString()); if (open) return open;
+    const text = fs.readFileSync(uri.fsPath, 'utf8');
+    return makeDocument({ uri: uri.toString(), languageId: 'plaintext', version: 0, text });
+  },
+  async findFiles() { log('Extension Host', 'vscode.workspace.findFiles is not supported in Ulna yet'); return []; },
+  async applyEdit() { log('Extension Host', 'vscode.workspace.applyEdit is not supported in Ulna yet'); return false; },
+  createFileSystemWatcher() { const e = new EventEmitter(); return { onDidCreate: e.event, onDidChange: e.event, onDidDelete: e.event, dispose() {} }; },
+  registerTextDocumentContentProvider() { return new Disposable(() => {}); }, registerFileSystemProvider() { return new Disposable(() => {}); }, registerTaskProvider() { return new Disposable(() => {}); },
+  fs: {
+    readFile: async (u) => new Uint8Array(fs.readFileSync(u.fsPath)), writeFile: async (u, c) => fs.writeFileSync(u.fsPath, c),
+    stat: async (u) => { const s = fs.statSync(u.fsPath); return { type: s.isDirectory() ? FileType.Directory : FileType.File, ctime: s.ctimeMs, mtime: s.mtimeMs, size: s.size }; },
+    readDirectory: async (u) => fs.readdirSync(u.fsPath, { withFileTypes: true }).map((d) => [d.name, d.isDirectory() ? FileType.Directory : FileType.File]),
+    createDirectory: async (u) => fs.mkdirSync(u.fsPath, { recursive: true }), delete: async (u, o) => fs.rmSync(u.fsPath, { recursive: !!(o && o.recursive), force: true }),
+    rename: async (a, b) => fs.renameSync(a.fsPath, b.fsPath), copy: async (a, b) => fs.cpSync(a.fsPath, b.fsPath, { recursive: true }),
+  },
+};
+
+const languages = {
+  registerCompletionItemProvider(selector, provider, ...triggers) { const entry = { selector, provider, triggers }; providers.completion.push(entry); return new Disposable(() => { providers.completion = providers.completion.filter((e) => e !== entry); }); },
+  registerHoverProvider(selector, provider) { const entry = { selector, provider }; providers.hover.push(entry); return new Disposable(() => { providers.hover = providers.hover.filter((e) => e !== entry); }); },
+  registerDefinitionProvider(selector, provider) { const entry = { selector, provider }; providers.definition.push(entry); return new Disposable(() => { providers.definition = providers.definition.filter((e) => e !== entry); }); },
+  createDiagnosticCollection(name = 'default') {
+    const store = new Map();
+    const publish = (uri) => notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: (store.get(uri.toString()) || { diagnostics: [] }).diagnostics.map((d) => ({ range: { start: { line: d.range.start.line, character: d.range.start.character }, end: { line: d.range.end.line, character: d.range.end.character } }, severity: d.severity ?? 0, message: d.message, source: d.source || name, code: d.code && typeof d.code === 'object' ? String(d.code.value) : d.code === undefined ? undefined : String(d.code) })) });
+    return {
+      name,
+      set(a, b) { if (Array.isArray(a)) { for (const [uri, list] of a) { store.set(uri.toString(), { uri, diagnostics: list || [] }); publish(uri); } } else { store.set(a.toString(), { uri: a, diagnostics: b || [] }); publish(a); } },
+      delete(uri) { store.delete(uri.toString()); notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); },
+      clear() { for (const { uri } of store.values()) notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); store.clear(); },
+      forEach(cb) { for (const { uri, diagnostics } of store.values()) cb(uri, diagnostics, this); },
+      get(uri) { return (store.get(uri.toString()) || {}).diagnostics; }, has(uri) { return store.has(uri.toString()); }, dispose() { this.clear(); },
+    };
+  },
+  getDiagnostics() { return []; }, async getLanguages() { return [...new Set([...state.documents.values()].map((d) => d.languageId))]; },
+  setLanguageConfiguration() { return new Disposable(() => {}); }, setTextDocumentLanguage: async (d) => d, match: (selector, doc) => selectorScore(selector, doc),
+  onDidChangeDiagnostics: new EventEmitter().event,
+};
+// Every other register*Provider just records nothing and returns a Disposable.
+for (const name of ['registerCodeActionsProvider', 'registerCodeLensProvider', 'registerDocumentFormattingEditProvider', 'registerDocumentRangeFormattingEditProvider', 'registerOnTypeFormattingEditProvider', 'registerRenameProvider', 'registerDocumentSymbolProvider', 'registerWorkspaceSymbolProvider', 'registerReferenceProvider', 'registerImplementationProvider', 'registerTypeDefinitionProvider', 'registerDeclarationProvider', 'registerDocumentHighlightProvider', 'registerDocumentLinkProvider', 'registerColorProvider', 'registerFoldingRangeProvider', 'registerSelectionRangeProvider', 'registerSignatureHelpProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider', 'registerDocumentSemanticTokensProvider', 'registerDocumentRangeSemanticTokensProvider', 'registerLinkedEditingRangeProvider', 'registerEvaluatableExpressionProvider', 'registerInlineValuesProvider', 'registerCallHierarchyProvider', 'registerTypeHierarchyProvider', 'registerDocumentDropEditProvider']) {
+  languages[name] = () => new Disposable(() => {});
+}
+
+function selectorScore(selector, doc) {
+  const list = Array.isArray(selector) ? selector : [selector];
+  let best = 0;
+  for (const s of list) {
+    if (typeof s === 'string') { if (s === '*') best = Math.max(best, 5); else if (s === doc.languageId) best = Math.max(best, 10); continue; }
+    if (s.language && s.language !== doc.languageId && s.language !== '*') continue;
+    if (s.scheme && s.scheme !== doc.uri.scheme && s.scheme !== '*') continue;
+    best = Math.max(best, s.language && s.language !== '*' ? 10 : 5);
+  }
+  return best;
+}
+
+const env = {
+  appName: 'Ulna', appRoot: '', appHost: 'desktop', language: 'en', uriScheme: 'ulna', machineId: crypto.createHash('sha1').update(os.hostname()).digest('hex'),
+  sessionId: crypto.randomUUID(), shell: process.env.SHELL || '/bin/zsh', uiKind: UIKind.Desktop, isTelemetryEnabled: false, isNewAppInstall: false, remoteName: undefined,
+  onDidChangeTelemetryEnabled: new EventEmitter().event,
+  clipboard: { readText: async () => request('env/clipboardRead', {}), writeText: async (t) => request('env/clipboardWrite', { text: String(t) }) },
+  openExternal: async (uri) => request('env/openExternal', { url: uri.toString() }).then(() => true),
+  asExternalUri: async (u) => u,
+};
+
+const extensionsApi = {
+  get all() { return state.extensions.map((e) => e.api); },
+  getExtension: (id) => { const e = state.extensions.find((x) => x.id.toLowerCase() === String(id).toLowerCase()); return e ? e.api : undefined; },
+  onDidChange: emitters.extensions.event,
+};
+
+const vscode = {
+  version: '1.96.0',
+  Disposable, EventEmitter, Uri, Position, Range, Selection, Location, MarkdownString, Hover, ThemeColor, ThemeIcon, TextEdit, CompletionItem, CompletionList, Diagnostic,
+  CancellationTokenSource, WorkspaceEdit, RelativePattern, SnippetString, CodeAction, DocumentLink, SymbolInformation, FileSystemError,
+  DiagnosticSeverity, CompletionItemKind, SymbolKind, StatusBarAlignment, ConfigurationTarget, ViewColumn, ProgressLocation, EndOfLine, FileType, ExtensionMode, UIKind, TextDocumentSaveReason, CompletionTriggerKind,
+  commands, window, workspace, languages, env, extensions: extensionsApi,
+  tasks: stubNamespace('tasks'), debug: stubNamespace('debug'), scm: stubNamespace('scm'), authentication: stubNamespace('authentication'), tests: stubNamespace('tests'),
+  comments: stubNamespace('comments'), notebooks: stubNamespace('notebooks'), l10n: { t: (m, ...a) => (typeof m === 'string' ? m.replace(/\{(\d+)\}/g, (_, i) => a[i]) : m.message) },
+  lm: stubNamespace('lm'), chat: stubNamespace('chat'),
+};
+const originalLoad = Module._load;
+Module._load = function (request_, parent, isMain) { return request_ === 'vscode' ? vscode : originalLoad.call(this, request_, parent, isMain); };
+
+// ---------------------------------------------------------------- extensions
+function memento(file) {
+  let data = {}; try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { /* new */ }
+  return {
+    keys: () => Object.keys(data), get: (k, d) => (k in data ? data[k] : d),
+    update: async (k, v) => { if (v === undefined) delete data[k]; else data[k] = v; try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); } catch (e) { log('Extension Host', `state save failed: ${e.message}`); } },
+    setKeysForSync() {},
+  };
+}
+
+function loadExtensions(root) {
+  const found = [];
+  let folders = [];
+  try { folders = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(root, d.name)); } catch (_) { return found; }
+  for (const dir of folders) {
+    try {
+      const packageJSON = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      if (!packageJSON.name || !packageJSON.publisher) continue;
+      const id = `${packageJSON.publisher}.${packageJSON.name}`;
+      const events = new Set(packageJSON.activationEvents || []);
+      const contributes = packageJSON.contributes || {};
+      for (const c of contributes.commands || []) events.add(`onCommand:${c.command}`);
+      for (const l of contributes.languages || []) if (l.id) events.add(`onLanguage:${l.id}`);
+      const ext = { id, dir, packageJSON, events, state: 'inactive', exports: undefined, subscriptions: [], module: undefined };
+      ext.api = { id, extensionUri: Uri.file(dir), extensionPath: dir, packageJSON, extensionKind: 1, get isActive() { return ext.state === 'active'; }, get exports() { return ext.exports; }, activate: () => activate(ext).then(() => ext.exports) };
+      found.push(ext);
+    } catch (e) { log('Extension Host', `Skipping ${dir}: ${e.message}`); }
+  }
+  return found;
+}
+
+function report(ext, status, message) { notify('extension/status', { id: ext.id, state: status, message }); }
+
+async function activate(ext) {
+  if (ext.state === 'active' || ext.state === 'failed') return;
+  if (ext.activating) return ext.activating;
+  ext.activating = (async () => {
+    ext.state = 'activating'; report(ext, 'activating');
+    try {
+      for (const dep of ext.packageJSON.extensionDependencies || []) { const d = state.extensions.find((x) => x.id.toLowerCase() === dep.toLowerCase()); if (d) await activate(d); }
+      if (!ext.packageJSON.main) { ext.state = 'active'; report(ext, 'active', 'No code (contributions only)'); return; }
+      const entry = path.join(ext.dir, ext.packageJSON.main);
+      const mod = require(entry);
+      const storage = path.join(state.dataRoot, ext.id);
+      const workspaceKey = crypto.createHash('sha1').update(state.root || 'none').digest('hex').slice(0, 16);
+      const secretStore = new Map();
+      const context = {
+        subscriptions: ext.subscriptions, extension: ext.api, extensionPath: ext.dir, extensionUri: Uri.file(ext.dir), extensionMode: ExtensionMode.Production,
+        globalState: memento(path.join(storage, 'global.json')), workspaceState: memento(path.join(storage, `workspace-${workspaceKey}.json`)),
+        globalStoragePath: path.join(storage, 'storage'), globalStorageUri: Uri.file(path.join(storage, 'storage')), storagePath: path.join(storage, `ws-${workspaceKey}`), storageUri: Uri.file(path.join(storage, `ws-${workspaceKey}`)),
+        logPath: path.join(storage, 'logs'), logUri: Uri.file(path.join(storage, 'logs')), asAbsolutePath: (p) => path.join(ext.dir, p),
+        secrets: { get: async (k) => secretStore.get(k), store: async (k, v) => { secretStore.set(k, v); }, delete: async (k) => { secretStore.delete(k); }, onDidChange: new EventEmitter().event },
+        environmentVariableCollection: { persistent: false, replace() {}, append() {}, prepend() {}, get() {}, forEach() {}, delete() {}, clear() {}, getScoped() { return this; } },
+        languageModelAccessInformation: {},
+      };
+      ext.module = mod;
+      if (mod && typeof mod.activate === 'function') {
+        ext.exports = await Promise.race([Promise.resolve(mod.activate(context)), new Promise((_, rej) => setTimeout(() => rej(new Error('activate() took longer than 30 seconds')), 30000))]);
+      }
+      ext.state = 'active'; report(ext, 'active');
+    } catch (error) {
+      ext.state = 'failed'; report(ext, 'failed', String(error && error.message || error));
+      log('Extension Host', `Activation of ${ext.id} failed: ${error && error.stack || error}`);
+    }
+  })();
+  return ext.activating;
+}
+
+async function activateByEvent(event) {
+  await Promise.all(state.extensions.filter((e) => e.state === 'inactive' && (e.events.has(event) || (event.startsWith('onCommand:') && e.events.has('*') && false))).map(activate));
+}
+function workspaceContains(ext) {
+  return [...ext.events].filter((e) => e.startsWith('workspaceContains:')).some((e) => { const p = e.slice('workspaceContains:'.length); if (!state.root || /[*?{[]/.test(p)) return false; return fs.existsSync(path.join(state.root, p)); });
+}
+
+// ---------------------------------------------------------------- RPC handlers (app -> host)
+const handlers = {
+  async initialize(params) {
+    state.root = params.workspaceFolder || null; state.extensionsRoot = params.extensionsRoot; state.dataRoot = params.dataRoot || state.dataRoot; state.settings = params.settings || {};
+    state.extensions = loadExtensions(state.extensionsRoot);
+    state.started = true;
+    const summary = state.extensions.map((e) => ({
+      id: e.id, name: e.packageJSON.name, displayName: typeof e.packageJSON.displayName === 'string' && !e.packageJSON.displayName.startsWith('%') ? e.packageJSON.displayName : e.packageJSON.name, version: e.packageJSON.version,
+      commands: ((e.packageJSON.contributes || {}).commands || []).map((c) => ({ command: c.command, title: typeof c.title === 'string' ? c.title : (c.title && c.title.value) || c.command, category: typeof c.category === 'string' ? c.category : undefined })),
+    }));
+    // Startup activation happens after the reply, so a slow extension never delays the app.
+    setImmediate(async () => {
+      for (const ext of state.extensions) { if (ext.events.has('*') || ext.events.has('onStartupFinished') || workspaceContains(ext)) await activate(ext); }
+    });
+    return { extensions: summary, nodeVersion: process.version };
+  },
+  async 'documents/open'(p) {
+    const doc = makeDocument(p); state.documents.set(doc.uri.toString(), doc);
+    await activateByEvent(`onLanguage:${p.languageId}`); emitters.openDoc.fire(doc);
+  },
+  async 'documents/change'(p) {
+    const doc = documentFor(p.uri); if (!doc) return;
+    doc._text = p.text; doc._lines = null; doc.version = p.version; doc.isDirty = true;
+    emitters.changeDoc.fire({ document: doc, contentChanges: [{ range: new Range(0, 0, 0, 0), rangeOffset: 0, rangeLength: 0, text: p.text }], reason: undefined });
+  },
+  async 'documents/save'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isDirty = false; if (typeof p.text === 'string') { doc._text = p.text; doc._lines = null; } emitters.saveDoc.fire(doc); },
+  async 'documents/close'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isClosed = true; state.documents.delete(doc.uri.toString()); emitters.closeDoc.fire(doc); },
+  async 'configuration/changed'(p) { state.settings = p.settings || {}; emitters.config.fire({ affectsConfiguration: () => true }); },
+  async 'commands/execute'(p) {
+    if (!commandsMap.has(p.command)) await activateByEvent(`onCommand:${p.command}`);
+    if (!commandsMap.has(p.command)) throw new Error(`Command '${p.command}' not found`);
+    return commandsMap.get(p.command)(...(p.args || []));
+  },
+  async 'languages/provideCompletion'(p) {
+    const doc = documentFor(p.uri); if (!doc) return { items: [] };
+    const position = new Position(p.line, p.character); const items = [];
+    for (const { selector, provider } of providers.completion) {
+      if (!selectorScore(selector, doc)) continue;
+      try {
+        const result = await provider.provideCompletionItems(doc, position, new CancellationTokenSource().token, { triggerKind: CompletionTriggerKind.Invoke, triggerCharacter: p.triggerCharacter });
+        for (const i of (Array.isArray(result) ? result : (result && result.items) || [])) {
+          const label = typeof i.label === 'string' ? i.label : i.label && i.label.label;
+          const insert = i.insertText instanceof SnippetString ? i.insertText.value : i.insertText;
+          items.push({ label, kind: i.kind, detail: i.detail, documentation: typeof i.documentation === 'string' ? i.documentation : i.documentation && i.documentation.value, insertText: insert ?? label, isSnippet: i.insertText instanceof SnippetString, sortText: i.sortText, filterText: i.filterText });
+        }
+      } catch (e) { log('Extension Host', `Completion provider failed: ${e.stack || e}`); }
+    }
+    return { items };
+  },
+  async 'languages/provideHover'(p) {
+    const doc = documentFor(p.uri); if (!doc) return { contents: [] };
+    const position = new Position(p.line, p.character); const contents = [];
+    for (const { selector, provider } of providers.hover) {
+      if (!selectorScore(selector, doc)) continue;
+      try {
+        const hover = await provider.provideHover(doc, position, new CancellationTokenSource().token);
+        for (const c of (hover && hover.contents) || []) contents.push(typeof c === 'string' ? c : c.value !== undefined && c.language ? '```' + c.language + '\n' + c.value + '\n```' : c.value);
+      } catch (e) { log('Extension Host', `Hover provider failed: ${e.stack || e}`); }
+    }
+    return { contents };
+  },
+  async shutdown() { await shutdown(); },
+};
+
+async function shutdown() {
+  for (const ext of state.extensions) {
+    if (ext.state !== 'active') continue;
+    try { if (ext.module && typeof ext.module.deactivate === 'function') await Promise.race([Promise.resolve(ext.module.deactivate()), new Promise((r) => setTimeout(r, 3000))]); } catch (e) { log('Extension Host', `deactivate ${ext.id}: ${e.message}`); }
+    for (const d of ext.subscriptions) { try { d && d.dispose && d.dispose(); } catch (_) { /* ignore */ } }
+  }
+}
+notify('host/ready', { pid: process.pid, node: process.version });

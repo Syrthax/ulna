@@ -1,0 +1,11 @@
+.DS_Store
+build/
+DerivedData/
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+vendor/
+node_modules/
+bridge/out/
+Ulna/Resources/node/

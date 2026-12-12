@@ -1,0 +1,134 @@
+import AppKit
+import SwiftUI
+
+/// Menu bar. Every action also lives in the command palette.
+struct UlnaCommands: Commands {
+    @FocusedValue(\.workspace) private var workspace
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("New File…") { workspace?.beginCreate(isFolder: false) }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(workspace?.rootURL == nil)
+            Button("New Folder…") { workspace?.beginCreate(isFolder: true) }
+                .keyboardShortcut("n", modifiers: [.command, .control])
+                .disabled(workspace?.rootURL == nil)
+            Divider()
+            Button("Open Folder…") { if let workspace { FolderPicker.present(for: workspace) } }
+                .keyboardShortcut("o")
+                .disabled(workspace == nil)
+            Menu("Open Recent") {
+                ForEach(RecentFolders.all, id: \.self) { url in
+                    Button(url.lastPathComponent) { workspace?.openFolder(url) }
+                }
+            }
+            .disabled(workspace == nil)
+            Divider()
+            Button("Go to File…") { workspace?.palette = .files }
+                .keyboardShortcut("p")
+                .disabled(workspace?.rootURL == nil)
+        }
+
+        CommandGroup(after: .textEditing) {
+            Button("Find in File") { workspace?.showFind() }
+                .keyboardShortcut("f")
+                .disabled(workspace?.activeDocument == nil)
+            Button("Find Next") { workspace?.find.step(1, in: workspace?.activeDocument?.editor) }
+                .keyboardShortcut("g")
+                .disabled(workspace?.find.isVisible != true)
+            Button("Find Previous") { workspace?.find.step(-1, in: workspace?.activeDocument?.editor) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(workspace?.find.isVisible != true)
+            Button("Toggle Code / Preview") { workspace?.togglePreview() }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(workspace?.activeDocument?.isPreviewable != true)
+            Button("Search Files") { workspace?.focusFileSearch() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(workspace?.rootURL == nil)
+        }
+
+        CommandGroup(replacing: .saveItem) {
+            Button("Close Editor") {
+                if let document = workspace?.activeDocument {
+                    workspace?.requestClose(document)
+                } else {
+                    NSApp.keyWindow?.performClose(nil)
+                }
+            }
+            .keyboardShortcut("w")
+            Button("Save") { workspace?.saveActive() }
+                .keyboardShortcut("s")
+                .disabled(workspace?.activeDocument == nil)
+            Button("Save All") { workspace?.saveAll() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(workspace?.hasUnsavedChanges != true)
+            Button("Revert File") { workspace?.activeDocument?.reload() }
+                .disabled(workspace?.activeDocument?.isDirty != true)
+        }
+
+        CommandMenu("Terminal") {
+            Button("New Terminal") { workspace?.terminals.newTerminal(in: workspace?.rootURL) }
+                .keyboardShortcut("`", modifiers: [.control, .shift])
+            Button(workspace?.terminals.isVisible == true ? "Hide Terminal" : "Show Terminal") {
+                workspace?.terminals.toggle(in: workspace?.rootURL)
+            }
+            .keyboardShortcut("`", modifiers: .control)
+            Divider()
+            Button("Run Selected Text") { workspace?.runSelectedText() }
+                .disabled(workspace?.activeDocument == nil)
+            Button("Run File") { workspace?.runActiveFile() }
+                .keyboardShortcut("r")
+                .disabled(workspace?.canRunActiveFile != true)
+            Button("Stop Running") { workspace?.runner.stop() }
+                .keyboardShortcut(".")
+                .disabled(workspace?.runner.phase == .idle || workspace == nil)
+            Divider()
+            Button("Clear Terminal") { workspace?.terminals.clear() }
+                .keyboardShortcut("k")
+                .disabled(workspace?.terminals.active == nil)
+            Button("Kill Terminal") { workspace?.terminals.kill() }
+                .disabled(workspace?.terminals.active == nil)
+            Divider()
+            Button("Focus Terminal") { workspace?.terminals.focus() }
+                .disabled(workspace?.terminals.active == nil)
+        }
+
+        CommandMenu("Source Control") {
+            Button("Show Explorer") { workspace?.sidebarMode = .files }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(workspace == nil)
+            Button("Show Source Control") { workspace?.sidebarMode = .git }
+                .keyboardShortcut("g", modifiers: [.control, .shift])
+                .disabled(workspace == nil)
+            Button("Show Extensions") { workspace?.sidebarMode = .extensions }
+                .keyboardShortcut("x", modifiers: [.command, .shift])
+                .disabled(workspace == nil)
+            Button("Show Run and Debug") { workspace?.sidebarMode = .debug }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(workspace == nil)
+            Divider()
+            Button("Fetch") { workspace?.git.fetch() }
+                .disabled(workspace?.git.availability != .ready)
+            Button("Pull") { workspace?.git.pull() }
+                .disabled(workspace?.git.availability != .ready || workspace?.git.hasUpstream != true)
+            Button("Push") { workspace?.git.push() }
+                .disabled(workspace?.git.availability != .ready)
+            Divider()
+            Button("Open Repository on GitHub") { workspace?.git.openOnGitHub() }
+                .disabled(workspace?.git.repo == nil)
+        }
+
+        CommandMenu("Go") {
+            Button("Command Palette…") { workspace?.palette = .commands }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Go to Line…") { workspace?.palette = .goToLine }
+                .keyboardShortcut("g", modifiers: .control)
+                .disabled(workspace?.activeDocument == nil)
+            Divider()
+            Button("Next Editor") { workspace?.selectAdjacentTab(1) }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+            Button("Previous Editor") { workspace?.selectAdjacentTab(-1) }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+        }
+    }
+}

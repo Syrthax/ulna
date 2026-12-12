@@ -1,0 +1,70 @@
+import AppKit
+import SwiftUI
+import UlnaCore
+
+@main
+struct UlnaApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    init() {
+        // Before any view reads a setting.
+        Preferences.register()
+    }
+
+    var body: some Scene {
+        WindowGroup(id: "workspace") {
+            WorkspaceWindow()
+        }
+        .defaultSize(width: 1200, height: 780)
+        .windowToolbarStyle(.unified)
+        .commands { UlnaCommands() }
+
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+extension FocusedValues {
+    @Entry var workspace: WorkspaceModel?
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Log.app.info("Ulna launched")
+        // An IDE should not get "Press and hold" accent popups while typing code.
+        UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
+        PreferencesObserver.shared.start()
+        #if DEBUG
+        DebugSnapshot.scheduleIfRequested()
+        #endif
+    }
+
+    /// Never lose work on quit: offer to save every unsaved file across all windows.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let dirty = WorkspaceRegistry.shared.all.filter(\.hasUnsavedChanges)
+        guard !dirty.isEmpty else { return .terminateNow }
+        let count = dirty.flatMap(\.documents).filter(\.isDirty).count
+
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "You have 1 unsaved file." : "You have \(count) unsaved files."
+        alert.informativeText = "Do you want to save your changes before quitting?"
+        alert.addButton(withTitle: "Save All")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don’t Save")
+        alert.buttons.last?.hasDestructiveAction = true
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            let saved = dirty.map { $0.saveAll() }
+            return saved.contains(false) ? .terminateCancel : .terminateNow
+        case .alertThirdButtonReturn:
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
