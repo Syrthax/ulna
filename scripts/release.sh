@@ -56,6 +56,11 @@ echo "==> Verifying signature"
 codesign --verify --deep --strict --verbose=1 "$APP"
 "$APP/Contents/Resources/node" --version >/dev/null || { echo "error: bundled node does not run" >&2; exit 1; }
 
+# Without the public key the app would never accept an update, and nothing would say so.
+for key in SUPublicEDKey SUFeedURL; do
+  plutil -extract "$key" raw "$APP/Contents/Info.plist" >/dev/null 2>&1 || { echo "error: $key missing from the app's Info.plist" >&2; exit 1; }
+done
+
 echo "==> Launch check"
 "$APP/Contents/MacOS/Ulna" >"$BUILD/launch.log" 2>&1 &
 LAUNCHED=$!

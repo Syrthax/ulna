@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Merged with the generated Info.plist. Sparkle reads the appcast attached to the newest GitHub release and
+         checks every update against this EdDSA public key (the private key is in the release Mac's keychain). -->
+    <key>SUFeedURL</key>
+    <string>https://github.com/Syrthax/ulna/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>SZA0yL33vDlxxuMMxkh6/CmxNpcNifr1MGClkXJlTNc=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
+</dict>
+</plist>
