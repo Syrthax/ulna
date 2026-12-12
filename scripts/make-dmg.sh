@@ -31,14 +31,18 @@ icon = os.path.join(app, "Contents/Resources/AppIcon.icns")
 
 format = "UDZO"
 filesystem = "HFS+"
-files = [app, os.path.join(root, "scripts/dmg/Recommended Tools.command")]
+files = [
+    app,
+    os.path.join(root, "scripts/dmg/Recommended Tools.command"),
+    os.path.join(root, "scripts/dmg/Copy Fix Command.command"),
+]
 symlinks = {"Applications": "/Applications"}
 background = os.environ["ULNA_BACKGROUND"]
 if os.path.exists(icon):
     icon = icon  # the disk shows Ulna's own icon
 
 # Content size in points; the background is drawn at exactly this size.
-window_rect = ((200, 120), (660, 530))
+window_rect = ((200, 120), (660, 560))
 default_view = "icon-view"
 show_icon_preview = False
 include_icon_view_settings = True
@@ -47,13 +51,14 @@ show_tab_view = False
 show_toolbar = False
 show_pathbar = False
 show_sidebar = False
-icon_size = 100
-text_size = 13
+icon_size = 80
+text_size = 12
 arrange_by = None
 icon_locations = {
-    "Ulna.app": (170, 160),
-    "Applications": (490, 160),
-    "Recommended Tools.command": (560, 340),
+    "Ulna.app": (120, 165),
+    "Applications": (290, 165),
+    "Recommended Tools.command": (525, 165),
+    "Copy Fix Command.command": (565, 458),
 }
 PY
 
@@ -77,9 +82,9 @@ with DSStore.open(os.path.join(mount, ".DS_Store"), "r") as store:
 view = entries.get((".", b"icvp"), {})
 if view.get("backgroundType") != 2:
     problems.append("background picture is not set (backgroundType=%r)" % view.get("backgroundType"))
-if view.get("iconSize") != 100.0:
-    problems.append("icon size is %r, expected 100" % view.get("iconSize"))
-for name in ("Ulna.app", "Applications", "Recommended Tools.command"):
+if view.get("iconSize") != 80.0:
+    problems.append("icon size is %r, expected 80" % view.get("iconSize"))
+for name in ("Ulna.app", "Applications", "Recommended Tools.command", "Copy Fix Command.command"):
     if (name, b"Iloc") not in entries:
         problems.append("no position saved for " + name)
 if not os.path.exists(os.path.join(mount, ".background.png")):
