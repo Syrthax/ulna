@@ -35,6 +35,7 @@ final class WorkspaceModel {
     /// What the sidebar shows: the file explorer or source control.
     var sidebarMode = SidebarMode.files
     var containerID: String?
+    var showRepositories = false
     /// In-file search state for the active editor.
     var find = FindState()
     /// Sidebar filter: when not empty the explorer shows matching files instead of the tree.

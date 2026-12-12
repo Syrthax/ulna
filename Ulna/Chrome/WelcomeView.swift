@@ -29,6 +29,15 @@ struct WelcomeView: View {
             .keyboardShortcut("o")
             .accessibilityIdentifier("welcome.openFolder")
 
+            Button {
+                workspace.showRepositories = true
+            } label: {
+                Label("Open from GitHub…", systemImage: "arrow.down.circle")
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .accessibilityIdentifier("welcome.github")
+
             if !recents.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Recent")

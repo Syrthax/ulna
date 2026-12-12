@@ -14,6 +14,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Suggestions**: a native popup with fuzzy matching, recency ranking, snippets, commit characters and a details pane. It falls back to words from the document when no server is available.
 - **Source Control** sidebar: branch switching, stage / unstage / discard, commit, pull / push / fetch, stashes and recent history. For GitHub remotes it also lists open pull requests and issues (needs the [GitHub CLI](https://cli.github.com), `gh`).
 - **Extensions** sidebar: search and install from [Open VSX](https://open-vsx.org), with README pages, a pausable download ring, update and uninstall.
+- **GitHub**: sign in once through the GitHub CLI (`gh`) login, so Ulna never stores a token. Your name and avatar sit at the bottom of the sidebar. *Open from GitHub* lists your repositories (private and organisation ones too): a repo you already have on this Mac opens in place, any other is cloned, then opened. Fully usable signed out.
 - **Extension host**: installed extensions run in a Node.js process (see [Extensions](#extensions)).
 - **Run & Debug** sidebar: run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
 - **Integrated terminal** (SwiftTerm), command palette (⇧⌘P), go to file (⌘P) and go to line (⌃G).
@@ -22,7 +23,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 
 - macOS 26 (Tahoe) or later. Liquid Glass needs it.
 - Optional: Node.js 18 or newer on your `PATH` to run extensions. (Bundling Node into the app is planned.)
-- Optional: `git` for Source Control, and `gh` for pull requests and issues.
+- Optional: `git` for Source Control, and the GitHub CLI `gh` for sign-in, Open from GitHub, pull requests and issues.
 
 ## Install
 

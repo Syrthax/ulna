@@ -8,6 +8,7 @@ struct WorkspaceWindow: View {
     @SceneStorage("workspace.rootPath") private var rootPath = ""
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @FocusState private var fileSearchFocused: Bool
+    @Bindable private var account = GitHubAccountModel.shared
 
     private let statusBarInset: CGFloat = 36
 
@@ -24,6 +25,9 @@ struct WorkspaceWindow: View {
         .overlay(alignment: .top) { palette }
         .focusedSceneValue(\.workspace, workspace)
         .onAppear(perform: restore)
+        .task { await account.bootstrap() }
+        .sheet(isPresented: $account.showSignIn) { GitHubSignInSheet(account: account) }
+        .sheet(isPresented: $workspace.showRepositories) { GitHubRepositoriesSheet(workspace: workspace, account: account) }
         .onDisappear { workspace.shutdown() }
         .onChange(of: workspace.terminals.isVisible) { _, visible in
             // Hiding the panel while typing in it: give the keyboard back to the editor.
@@ -84,7 +88,12 @@ struct WorkspaceWindow: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) { SidebarModeBar(workspace: workspace) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                SidebarModeBar(workspace: workspace)
+                GitHubProfileRow(workspace: workspace, account: account)
+            }
+        }
         .onChange(of: workspace.sidebarMode) { _, mode in
             columnVisibility = .all
             if mode == .git { Task { await workspace.git.refresh(includeGitHub: true) } }
@@ -212,6 +221,7 @@ struct WorkspaceWindow: View {
         // UI tests and scripts: `-UlnaOpenFolder /path` and `-UlnaOpenFile /path`.
         let defaults = UserDefaults.standard
         if let mode = defaults.string(forKey: "UlnaSidebarMode").flatMap(SidebarMode.init(rawValue:)) { workspace.sidebarMode = mode }
+        if defaults.bool(forKey: "UlnaShowRepos") { workspace.showRepositories = true }
         if let forced = defaults.string(forKey: "UlnaOpenFolder") {
             workspace.openFolder(URL(fileURLWithPath: forced))
             if let file = defaults.string(forKey: "UlnaOpenFile") { workspace.open(URL(fileURLWithPath: file)) }

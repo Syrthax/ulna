@@ -114,6 +114,7 @@ struct UlnaCommands: Commands {
             Button("Push") { workspace?.git.push() }
                 .disabled(workspace?.git.availability != .ready)
             Divider()
+            Button("Open from GitHub…") { workspace?.showRepositories = true }
             Button("Open Repository on GitHub") { workspace?.git.openOnGitHub() }
                 .disabled(workspace?.git.repo == nil)
         }
