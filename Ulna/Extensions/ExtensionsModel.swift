@@ -58,17 +58,24 @@ final class ExtensionsModel {
 
     func install(_ item: MarketplaceExtension) {
         guard downloads[item.id] == nil else { return }
-        guard let text = item.files.download, let url = URL(string: text), url.scheme == "https" else {
-            errorMessage = "This extension has no download."
-            return
-        }
         let id = item.id
         downloads[id] = DownloadState(progress: 0)
-        let task = DownloadTask(url: url) { [weak self] event in
-            Task { @MainActor in self?.handle(event, for: id) }
+        Task {
+            // Search results don't list per-platform builds; the full record does.
+            var full = item
+            if item.downloads == nil, let looked = await OpenVSXClient.lookup(namespace: item.namespace, name: item.name) { full = looked }
+            guard let text = full.downloadURL, let url = URL(string: text), url.scheme == "https" else {
+                downloads[id] = nil
+                errorMessage = "This extension has no download."
+                return
+            }
+            guard downloads[id] != nil else { return }
+            let task = DownloadTask(url: url) { [weak self] event in
+                Task { @MainActor in self?.handle(event, for: id) }
+            }
+            tasks[id] = task
+            task.start()
         }
-        tasks[id] = task
-        task.start()
     }
 
     /// The ring's square: pauses a running download, resumes a paused one.

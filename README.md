@@ -9,7 +9,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 ## Features
 
 - **Editor**: TextKit 2 `NSTextView` with line numbers, find, tabs, atomic saves, unsaved-change and external-change handling, and Markdown / SVG preview.
-- **Explorer**: lazy file tree with inline new file / folder / rename, move to Trash, and file search.
+- **Explorer**: lazy file tree with inline new file / folder / rename (double-click or Return), drag and drop to move files and folders (drops from Finder copy), trackpad haptics, move to Trash, and file search.
 - **Language servers**: completions, hover data and diagnostics from servers found on your `PATH` (for example `clangd`, `sourcekit-lsp`, `pyright`, `gopls`, `rust-analyzer`). Servers run in separate supervised processes: if one crashes it is restarted, and the app is not affected.
 - **Suggestions**: a native popup with fuzzy matching, recency ranking, snippets, commit characters and a details pane. It falls back to words from the document when no server is available.
 - **Source Control** sidebar: branch switching, stage / unstage / discard, commit, pull / push / fetch, stashes and recent history. For GitHub remotes it also lists open pull requests and issues (needs the [GitHub CLI](https://cli.github.com), `gh`).

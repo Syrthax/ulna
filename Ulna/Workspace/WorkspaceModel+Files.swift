@@ -83,6 +83,7 @@ extension WorkspaceModel {
                 let renamed = try FileOperations.rename(url, to: trimmed)
                 treeEdit = nil
                 if renamed != url {
+                    Haptics.confirm()
                     moveOpenDocuments(from: url, to: renamed)
                     if treeSelection.map({ FileOperations.isSameOrDescendant($0, of: url) }) ?? false {
                         treeSelection = FileOperations.rebase(treeSelection ?? renamed, from: url, to: renamed)
@@ -95,6 +96,33 @@ extension WorkspaceModel {
         }
         refreshTree()
         return true
+    }
+
+    /// Drag and drop onto a folder (or the root): items from inside the workspace move, anything dragged in from
+    /// elsewhere (Finder) is copied. Open tabs follow moved files. Returns whether anything changed.
+    @discardableResult
+    func drop(_ urls: [URL], into folder: URL) -> Bool {
+        guard let root = rootURL, FileOperations.isSameOrDescendant(folder, of: root) else { return false }
+        var changed = false
+        for url in urls where url.isFileURL {
+            let source = url.standardizedFileURL
+            if source.path == root.standardizedFileURL.path { continue }
+            let inside = FileOperations.isSameOrDescendant(source, of: root)
+            do {
+                guard let target = try FileOperations.transfer(source, into: folder, copy: !inside) else { continue }
+                changed = true
+                if inside {
+                    moveOpenDocuments(from: source, to: target)
+                    if treeSelection.map({ FileOperations.isSameOrDescendant($0, of: source) }) ?? false {
+                        treeSelection = FileOperations.rebase(treeSelection ?? target, from: source, to: target)
+                    }
+                }
+            } catch {
+                notice = Notice(title: "Can’t Move “\(source.lastPathComponent)”", message: error.localizedDescription)
+            }
+        }
+        if changed { refreshTree() }
+        return changed
     }
 
     func cancelTreeEdit() {

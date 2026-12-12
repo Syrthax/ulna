@@ -80,8 +80,13 @@ final class ExtensionHostModel {
     var activePanel: WebviewController? { panels.first { $0.id == activePanelID } }
     /// Containers shown as toolbar icons: primary ones, or the secondary-sidebar ones when an extension has no primary.
     var toolbarContainers: [HostViewContainer] {
-        let primary = containers.filter { !$0.secondary }
-        return Array((primary.isEmpty ? containers : primary).prefix(6))
+        // One icon per extension: its first primary container (or, failing that, its first secondary one).
+        var seen = Set<String>()
+        var out: [HostViewContainer] = []
+        for container in containers.filter({ !$0.secondary }) + containers.filter(\.secondary) where seen.insert(container.extensionID).inserted {
+            out.append(container)
+        }
+        return Array(out.prefix(8))
     }
 
     func diagnostics(for url: URL) -> [Diagnostic] {
@@ -265,6 +270,9 @@ final class ExtensionHostModel {
     private func appendLog(channel: String, text: String) {
         let line = text.hasSuffix("\n") ? text : text + "\n"
         log.append("[\(channel)] \(line)")
+        #if DEBUG
+        Self.mirror("[\(channel)] \(line)")
+        #endif
         if log.count > maxLogLines { log.removeFirst(log.count - maxLogLines) }
     }
 
@@ -405,6 +413,7 @@ final class ExtensionHostModel {
                 scriptsEnabled: options["enableScripts"]?.bool ?? false, roots: roots
             )
             controller.onMessage = { [weak self] message in self?.send("webview/message", ["id": .string(id), "message": message]) }
+            controller.onConsole = { [weak self] text in self?.appendLog(channel: "webview \(id)", text: text) }
             controller.onCommand = { [weak self] command, args in self?.run(command, arguments: args) }
             webviews[id] = controller
             if isPanel {
@@ -522,4 +531,18 @@ final class ExtensionHostModel {
         guard panel.runModal() == .OK, let url = panel.url else { return .null }
         return .string(url.path)
     }
+
+    #if DEBUG
+    private static func mirror(_ text: String) {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Ulna/extension-host-live.log")
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(text.utf8))
+            try? handle.close()
+        } else {
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+    #endif
 }

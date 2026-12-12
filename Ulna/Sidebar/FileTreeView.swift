@@ -40,6 +40,11 @@ struct FileTreeView: View {
             }
         }
         .listStyle(.sidebar)
+        .dropDestination(for: URL.self) { urls, _ in
+            let done = workspace.drop(urls, into: root)
+            if done { Haptics.confirm() }
+            return done
+        }
         .task(id: workspace.treeGeneration) {
             entries = FileScanner.children(of: root)
         }
@@ -78,6 +83,7 @@ private struct FileNodeView: View {
     @State private var isExpanded = false
     @State private var children: [FileEntry]?
     @State private var isHovering = false
+    @State private var isDropTarget = false
 
     var body: some View {
         if entry.isDirectory {
@@ -105,8 +111,12 @@ private struct FileNodeView: View {
                 }
                 .contentShape(Rectangle())
                 .onHover { isHovering = $0 }
+                .simultaneousGesture(renameGesture)
             }
             .tag(entry.url.standardizedFileURL)
+            .draggable(entry.url)
+            .dropDestination(for: URL.self) { urls, _ in dropped(urls, into: entry.url) } isTargeted: { targeted(isDropTarget: $0) }
+            .listRowBackground(isDropTarget ? RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.25)) : nil)
             .onChange(of: isExpanded) { _, expanded in
                 if expanded { children = FileScanner.children(of: entry.url) }
             }
@@ -128,7 +138,11 @@ private struct FileNodeView: View {
             }
         } else {
             label(symbol: FileIcon.symbol(for: entry.url)) { FileIconView(url: entry.url) }
+                .contentShape(Rectangle())
+                .simultaneousGesture(renameGesture)
                 .tag(entry.url.standardizedFileURL)
+                .draggable(entry.url)
+                .dropDestination(for: URL.self) { urls, _ in dropped(urls, into: entry.url.deletingLastPathComponent()) }
                 .contextMenu {
                     Button("Open") { workspace.open(entry.url) }
                     Divider()
@@ -143,6 +157,27 @@ private struct FileNodeView: View {
                     commonMenu
                 }
         }
+    }
+
+    /// A quick double click renames, with a tick under the finger.
+    private var renameGesture: some Gesture {
+        TapGesture(count: 2).onEnded {
+            guard workspace.treeEdit == nil else { return }
+            Haptics.tick()
+            workspace.beginRename(entry.url)
+        }
+    }
+
+    private func dropped(_ urls: [URL], into folder: URL) -> Bool {
+        isDropTarget = false
+        let done = workspace.drop(urls, into: folder)
+        if done { Haptics.confirm() }
+        return done
+    }
+
+    private func targeted(isDropTarget active: Bool) {
+        if active, !isDropTarget { Haptics.align() }
+        isDropTarget = active
     }
 
     @ViewBuilder private func label(symbol: String, @ViewBuilder icon: () -> some View) -> some View {

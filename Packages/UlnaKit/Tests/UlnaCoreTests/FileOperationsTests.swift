@@ -28,6 +28,26 @@ struct FileOperationsTests {
         #expect(FileManager.default.fileExists(atPath: nested.path))
     }
 
+    @Test func movesAndCopiesIntoFolders() throws {
+        let fm = FileManager.default
+        let a = try FileOperations.createFile(named: "a.txt", in: root)
+        let sub = try FileOperations.createFolder(named: "sub", in: root)
+        let inner = try FileOperations.createFolder(named: "inner", in: sub)
+        // Move.
+        let moved = try #require(try FileOperations.transfer(a, into: sub))
+        #expect(moved.lastPathComponent == "a.txt" && fm.fileExists(atPath: moved.path) && !fm.fileExists(atPath: a.path))
+        // Dropping onto its own parent does nothing.
+        #expect(try FileOperations.transfer(moved, into: sub) == nil)
+        // Copy keeps the original.
+        let copied = try #require(try FileOperations.transfer(moved, into: root, copy: true))
+        #expect(fm.fileExists(atPath: copied.path) && fm.fileExists(atPath: moved.path))
+        // Never overwrite.
+        #expect(throws: FileOperationError.self) { try FileOperations.transfer(copied, into: sub) }
+        // A folder can't go inside itself or its descendants.
+        #expect(throws: FileOperationError.self) { try FileOperations.transfer(sub, into: inner) }
+        #expect(throws: FileOperationError.self) { try FileOperations.transfer(sub, into: sub, copy: true) }
+    }
+
     @Test func createsFolder() throws {
         let folder = try FileOperations.createFolder(named: "a/b", in: root)
         var isDirectory: ObjCBool = false

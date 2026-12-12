@@ -76,7 +76,7 @@ struct WorkspaceWindow: View {
             case .extensions: ExtensionsSidebarView(model: ExtensionsModel.shared, workspace: workspace)
             case .debug: DebugSidebarView(workspace: workspace, host: workspace.extensionHost)
             case .container:
-                if let container = workspace.extensionHost.containers.first(where: { $0.id == workspace.containerID }) {
+                if let container = workspace.extensionHost.containers.first(where: { $0.id == workspace.containerID }) ?? workspace.extensionHost.toolbarContainers.first {
                     ExtensionContainerView(container: container, host: workspace.extensionHost).id(container.id)
                 } else {
                     ContentUnavailableView("Not Available", systemImage: "puzzlepiece.extension", description: Text("This extension view isn’t available right now."))

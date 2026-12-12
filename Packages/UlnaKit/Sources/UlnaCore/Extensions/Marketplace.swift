@@ -15,11 +15,32 @@ public struct MarketplaceExtension: Identifiable, Hashable, Sendable, Decodable 
     public let downloadCount: Int?
     public let averageRating: Double?
     public let files: Files
+    /// Per-platform builds (`darwin-arm64`, `linux-x64`, `universal`, ...), when the extension ships any.
+    public let downloads: [String: String]?
 
     public struct Files: Hashable, Sendable, Decodable {
         public let download: String?
         public let icon: String?
         public let readme: String?
+    }
+
+    /// The platform this Mac runs, in Open VSX's naming.
+    public static var currentPlatform: String {
+        #if arch(arm64)
+        "darwin-arm64"
+        #else
+        "darwin-x64"
+        #endif
+    }
+
+    /// The build to download: ours if the extension ships per-platform builds (some bundle native binaries and
+    /// the default file can be the Linux one), else the universal or default package.
+    public var downloadURL: String? {
+        if let downloads {
+            if let mine = downloads[Self.currentPlatform] { return mine }
+            if let universal = downloads["universal"] { return universal }
+        }
+        return files.download
     }
 
     public var id: String { "\(namespace).\(name)".lowercased() }

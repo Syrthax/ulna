@@ -349,13 +349,13 @@ function computeContainers() {
   for (const ext of state.extensions) {
     const c = ext.packageJSON.contributes || {};
     const viewsByContainer = c.views || {};
-    const visibleViews = (list) => (list || []).filter((v) => evalWhen(v.when)).map((v) => ({ id: v.id, name: v.name || v.id, type: v.type || 'tree' }));
+    const visibleViews = (list) => (list || []).filter((v) => evalWhen(v.when)).map((v) => ({ id: v.id, name: nls(ext.dir, v.name) || v.id, type: v.type || 'tree' }));
     const containers = (c.viewsContainers || {});
     const resolveIcon = (icon) => (icon && !String(icon).startsWith('$(') ? path.join(ext.dir, icon) : null);
     const make = (bar, secondary) => {
       if (!evalWhen(bar.when)) return null;
       const views = visibleViews(viewsByContainer[bar.id]);
-      return views.length ? { id: bar.id, title: bar.title || ext.packageJSON.name, icon: resolveIcon(bar.icon), codicon: bar.icon && String(bar.icon).startsWith('$(') ? String(bar.icon).slice(2, -1) : null, extensionID: ext.id, views, secondary } : null;
+      return views.length ? { id: bar.id, title: nls(ext.dir, bar.title) || ext.packageJSON.name, icon: resolveIcon(bar.icon), codicon: bar.icon && String(bar.icon).startsWith('$(') ? String(bar.icon).slice(2, -1) : null, extensionID: ext.id, views, secondary } : null;
     };
     const primary = (containers.activitybar || []).map((b) => make(b, false)).filter(Boolean);
     out.push(...primary);
@@ -896,6 +896,17 @@ function predefineVscodeNames(dir, entry) {
   }
 }
 
+const nlsCache = new Map();
+// "%key%" in package.json refers to package.nls.json (the extension's default-language strings).
+function nls(dir, value) {
+  if (typeof value === 'object' && value && typeof value.value === 'string') value = value.value;
+  if (typeof value !== 'string') return value;
+  const m = /^%(.+)%$/.exec(value); if (!m) return value;
+  if (!nlsCache.has(dir)) { let table = {}; try { table = JSON.parse(fs.readFileSync(path.join(dir, 'package.nls.json'), 'utf8')); } catch (_) { /* none */ } nlsCache.set(dir, table); }
+  const entry = nlsCache.get(dir)[m[1]];
+  return typeof entry === 'string' ? entry : entry && typeof entry.message === 'string' ? entry.message : value;
+}
+
 function loadExtensions(root) {
   const found = [];
   let folders = [];
@@ -981,8 +992,8 @@ const handlers = {
     state.extensions = loadExtensions(state.extensionsRoot);
     state.started = true;
     const summary = state.extensions.map((e) => ({
-      id: e.id, name: e.packageJSON.name, displayName: typeof e.packageJSON.displayName === 'string' && !e.packageJSON.displayName.startsWith('%') ? e.packageJSON.displayName : e.packageJSON.name, version: e.packageJSON.version,
-      commands: ((e.packageJSON.contributes || {}).commands || []).map((c) => ({ command: c.command, title: typeof c.title === 'string' ? c.title : (c.title && c.title.value) || c.command, category: typeof c.category === 'string' ? c.category : undefined })),
+      id: e.id, name: e.packageJSON.name, displayName: (typeof nls(e.dir, e.packageJSON.displayName) === 'string' && !String(nls(e.dir, e.packageJSON.displayName)).startsWith('%')) ? nls(e.dir, e.packageJSON.displayName) : e.packageJSON.name, version: e.packageJSON.version,
+      commands: ((e.packageJSON.contributes || {}).commands || []).map((c) => ({ command: c.command, title: String(nls(e.dir, typeof c.title === 'string' ? c.title : (c.title && c.title.value) || c.command)), category: typeof c.category === 'string' ? String(nls(e.dir, c.category)) : undefined })),
     }));
     // Startup activation happens after the reply, so a slow extension never delays the app.
     scheduleViewsUpdate();

@@ -21,6 +21,7 @@ final class WebviewController: NSObject, Identifiable {
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var onMessage: ((JSONValue) -> Void)?
     @ObservationIgnored var onCommand: ((String, [JSONValue]) -> Void)?
+    @ObservationIgnored var onConsole: ((String) -> Void)?
     @ObservationIgnored private let resources: ResourceHandler
     @ObservationIgnored private var scriptsEnabled: Bool
     @ObservationIgnored private var loaded = false
@@ -91,6 +92,18 @@ final class WebviewController: NSObject, Identifiable {
         if (acquired) { throw new Error('An instance of the VS Code API has already been acquired'); }
         acquired = true; return api;
       };
+      ['log', 'info', 'warn', 'error'].forEach(function (level) {
+        var original = console[level];
+        console[level] = function () {
+          try {
+            var text = Array.prototype.map.call(arguments, function (a) { return typeof a === 'string' ? a : (a && a.stack) || JSON.stringify(a); }).join(' ');
+            window.webkit.messageHandlers.ulna.postMessage({ type: 'console', level: level, text: text });
+          } catch (e) {}
+          return original.apply(console, arguments);
+        };
+      });
+      window.addEventListener('error', function (e) { console.error('Uncaught: ' + e.message + ' @ ' + e.filename + ':' + e.lineno); });
+      window.addEventListener('unhandledrejection', function (e) { console.error('Unhandled rejection: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)); });
       window.__ulnaReceive = function (m) { window.dispatchEvent(new MessageEvent('message', { data: m })); };
       var dark = ':root{--vscode-font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;--vscode-font-size:13px;--vscode-font-weight:normal;'
         + '--vscode-editor-font-family:Menlo,Monaco,monospace;--vscode-editor-font-size:12px;--vscode-editor-background:#1e1e1e;--vscode-editor-foreground:#d4d4d4;'
@@ -183,6 +196,8 @@ final class WebviewController: NSObject, Identifiable {
                   let data = try? JSONSerialization.data(withJSONObject: [payload]),
                   let decoded = try? JSONDecoder().decode([JSONValue].self, from: data), let value = decoded.first else { return }
             onMessage?(value)
+        case "console":
+            onConsole?("\(object["level"] as? String ?? "log"): \(object["text"] as? String ?? "")")
         case "link":
             guard let href = object["href"] as? String else { return }
             open(link: href)

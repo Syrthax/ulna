@@ -109,6 +109,25 @@ public enum FileOperations {
     }
 
     /// Moves to the Trash (recoverable), never a permanent delete.
+    /// Moves (or, with `copy`, copies) `url` into `folder`. Refuses to overwrite, and to move a folder into itself.
+    /// Returns the new location, or nil when the item is already there (nothing to do).
+    public static func transfer(_ url: URL, into folder: URL, copy: Bool = false) throws(FileOperationError) -> URL? {
+        let source = url.standardizedFileURL
+        let destinationFolder = folder.standardizedFileURL
+        let name = source.lastPathComponent
+        let target = destinationFolder.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: source.path) else { throw .missing(name) }
+        if !copy, source.deletingLastPathComponent().path == destinationFolder.path { return nil }
+        if isSameOrDescendant(destinationFolder, of: source) { throw .failed("“\(name)” can’t be placed inside itself.") }
+        if FileManager.default.fileExists(atPath: target.path) { throw .alreadyExists(name) }
+        do {
+            if copy { try FileManager.default.copyItem(at: source, to: target) } else { try FileManager.default.moveItem(at: source, to: target) }
+        } catch {
+            throw .failed(error.localizedDescription)
+        }
+        return target
+    }
+
     public static func trash(_ url: URL) throws(FileOperationError) {
         guard FileManager.default.fileExists(atPath: url.path) else { throw .missing(url.lastPathComponent) }
         do {
