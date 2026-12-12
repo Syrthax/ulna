@@ -184,6 +184,12 @@ struct SearchSidebarView: View {
         .onTapGesture {
             if collapsed { model.collapsed.remove(file.url) } else { model.collapsed.insert(file.url) }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(file.url.lastPathComponent), \(file.matches.count) matches, \(collapsed ? "collapsed" : "expanded")")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: collapsed ? "Expand" : "Collapse") {
+            if collapsed { model.collapsed.remove(file.url) } else { model.collapsed.insert(file.url) }
+        }
     }
 
     private func matchRow(_ match: SearchMatch, in file: SearchFileResult) -> some View {
@@ -213,6 +219,10 @@ struct SearchSidebarView: View {
         .padding(.vertical, 3)
         .contentShape(.rect)
         .onTapGesture { workspace.reveal(match, in: file.url) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Line \(match.line + 1): \(match.preview.trimmingCharacters(in: .whitespaces))")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Open Match") { workspace.reveal(match, in: file.url) }
     }
 
     /// The preview line with the matched text marked.

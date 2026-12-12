@@ -301,6 +301,10 @@ private struct ChangeRow: View {
                 .frame(width: 14)
         }
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name), \(spokenKind)\(folder.isEmpty ? "" : ", in \(folder)")")
+        .accessibilityAction(named: staged ? "Unstage" : "Stage") { if staged { git.unstage([change]) } else { git.stage([change]) } }
+        .accessibilityAction(named: "Open Changes") { open() }
         .contextMenu {
             if staged {
                 Button("Unstage") { git.unstage([change]) }
@@ -340,6 +344,20 @@ private struct ChangeRow: View {
     private func openFile() {
         guard kind != .deleted, let url, FileManager.default.fileExists(atPath: url.path) else { return }
         workspace.open(url)
+    }
+
+    private var spokenKind: String {
+        switch kind {
+        case .modified: "modified"
+        case .added: "added"
+        case .deleted: "deleted"
+        case .renamed: "renamed"
+        case .copied: "copied"
+        case .typeChanged: "type changed"
+        case .untracked: "untracked"
+        case .conflicted: "merge conflict"
+        case nil: "changed"
+        }
     }
 
     private var color: Color {

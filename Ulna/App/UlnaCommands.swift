@@ -7,6 +7,10 @@ struct UlnaCommands: Commands {
     @FocusedValue(\.workspace) private var workspace
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { UpdaterModel.shared.checkForUpdates() }
+                .disabled(!UpdaterModel.shared.canCheck)
+        }
         CommandGroup(after: .newItem) {
             Button("New File…") { workspace?.beginCreate(isFolder: false) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
@@ -157,6 +161,14 @@ struct UlnaCommands: Commands {
                 .disabled(workspace?.hasUnsavedChanges != true)
             Button("Revert File") { workspace?.activeDocument?.reload() }
                 .disabled(workspace?.activeDocument?.isDirty != true)
+        }
+
+        CommandMenu("Problems") {
+            Button(workspace?.showProblems == true ? "Hide Problems" : "Show Problems") {
+                workspace?.showProblems.toggle()
+            }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+            .disabled(workspace == nil)
         }
 
         CommandMenu("Terminal") {

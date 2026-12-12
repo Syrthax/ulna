@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // An IDE should not get "Press and hold" accent popups while typing code.
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         PreferencesObserver.shared.start()
+        CrashReporter.shared.start()
         #if DEBUG
         DebugSnapshot.scheduleIfRequested()
         #endif
@@ -69,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         WorkspaceRegistry.shared.all.forEach { $0.saveSessionNow() }
+        CrashReporter.shared.markCleanExit()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

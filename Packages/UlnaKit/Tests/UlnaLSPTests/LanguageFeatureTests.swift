@@ -246,3 +246,47 @@ struct FakeServerFeatureTests {
         #expect(await server.documentSymbols(file).isEmpty)
     }
 }
+
+@Suite struct ProblemListTests {
+    private func diagnostic(_ line: Int, _ severity: DiagnosticSeverity, _ message: String, source: String? = nil) -> Diagnostic {
+        Diagnostic(
+            range: TextSpan(start: TextPosition(line: line, character: 2), end: TextPosition(line: line, character: 5)),
+            severity: severity, message: message, source: source
+        )
+    }
+
+    private var sample: [URL: [Diagnostic]] {
+        [
+            URL(fileURLWithPath: "/p/b.swift"): [diagnostic(9, .warning, "unused variable"), diagnostic(1, .error, "missing return", source: "swiftc")],
+            URL(fileURLWithPath: "/p/a.swift"): [diagnostic(3, .error, "undeclared"), diagnostic(0, .hint, "unnecessary import")],
+        ]
+    }
+
+    @Test func collectSortsAndDropsHints() {
+        let problems = ProblemList.collect(sample)
+        #expect(problems.map(\.diagnostic.message) == ["undeclared", "missing return", "unused variable"])
+        #expect(problems.map(\.url.lastPathComponent) == ["a.swift", "b.swift", "b.swift"])
+    }
+
+    @Test func filtersBySeverityFileAndText() {
+        let problems = ProblemList.collect(sample)
+        #expect(ProblemList.filter(problems, severities: [.error]).count == 2)
+        #expect(ProblemList.filter(problems, file: URL(fileURLWithPath: "/p/b.swift")).count == 2)
+        #expect(ProblemList.filter(problems, query: "SWIFTC").map(\.diagnostic.message) == ["missing return"])
+        #expect(ProblemList.filter(problems, query: "a.swift").count == 1)
+        #expect(ProblemList.filter(problems, query: "  ").count == 3)
+    }
+
+    @Test func countsAndSpeech() {
+        let problems = ProblemList.collect(sample)
+        let counts = ProblemList.counts(problems)
+        #expect(counts.errors == 2 && counts.warnings == 1 && counts.total == 3)
+        #expect(ProblemList.spoken(problems[0]) == "Error: undeclared. a.swift, line 4, column 3")
+    }
+
+    @Test func identicalProblemsInDifferentFilesGetDistinctIds() {
+        let one = Problem(url: URL(fileURLWithPath: "/a"), diagnostic: diagnostic(1, .error, "x"))
+        let two = Problem(url: URL(fileURLWithPath: "/b"), diagnostic: diagnostic(1, .error, "x"))
+        #expect(one.id != two.id)
+    }
+}

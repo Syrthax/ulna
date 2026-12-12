@@ -33,6 +33,7 @@ enum PaletteCommands {
             PaletteCommand(id: "git.refresh", title: "Git: Refresh", symbol: "arrow.clockwise", shortcut: ""),
             PaletteCommand(id: "git.openGitHub", title: "GitHub: Open Repository in Browser", symbol: "globe", shortcut: ""),
             PaletteCommand(id: "app.settings", title: "Preferences: Open Settings", symbol: "gearshape", shortcut: "⌘,"),
+            PaletteCommand(id: "problems.toggle", title: "View: Toggle Problems", symbol: "exclamationmark.triangle", shortcut: "⇧⌘M"),
             PaletteCommand(id: "terminal.new", title: "Terminal: Create New Terminal", symbol: "terminal", shortcut: "⌃⇧`"),
             PaletteCommand(id: "terminal.toggle", title: "View: Toggle Terminal", symbol: "rectangle.bottomthird.inset.filled",
                            shortcut: "⌃`"),
@@ -112,6 +113,7 @@ enum PaletteCommands {
         case "ext.restartHost": workspace.extensionHost.restart()
         case "github.open": workspace.showRepositories = true
         case "ext.format": if let document = workspace.activeDocument { Task { await workspace.extensionHost.format(document) } }
+        case "problems.toggle": workspace.showProblems.toggle()
         case "find.replace": workspace.showFind(replace: true)
         case "search.find": workspace.showSearch()
         case "search.replace": workspace.showSearch(replace: true)

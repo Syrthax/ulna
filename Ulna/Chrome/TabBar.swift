@@ -54,7 +54,7 @@ private struct TabItem: View {
         .padding(.trailing, 6)
         .padding(.vertical, 5)
         .contentShape(.capsule)
-        .glassEffect(isActive ? .regular.interactive() : .identity, in: .capsule)
+        .ulnaGlassEffect(isActive ? .regular.interactive() : .identity, in: .capsule)
         .glassEffectID(isActive ? "activeTab" : document.id.uuidString, in: namespace)
         .background {
             if isHovering && !isActive {

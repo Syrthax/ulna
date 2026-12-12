@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Settings window (⌘,). Every change applies immediately, including to files and terminals already open.
@@ -39,9 +40,52 @@ private struct GeneralSettings: View {
             } footer: {
                 Text("Editor colours follow it: VS Code Light Modern or Dark Modern.")
             }
+            UpdateSettings()
+            DiagnosticsSettings()
         }
         .formStyle(.grouped)
-        .frame(height: 190)
+        .frame(height: 470)
+    }
+}
+
+private struct UpdateSettings: View {
+    @Bindable private var updater = UpdaterModel.shared
+
+    var body: some View {
+        Section("Updates") {
+            Toggle("Check for updates automatically", isOn: $updater.automaticChecks)
+                .disabled(!updater.canCheck)
+            Button("Check Now") { updater.checkForUpdates() }
+                .disabled(!updater.canCheck)
+        }
+    }
+}
+
+private struct DiagnosticsSettings: View {
+    @State private var count = CrashReporter.shared.reports.count
+
+    var body: some View {
+        Section {
+            LabeledContent("Saved reports", value: count == 0 ? "None" : "\(count)")
+            HStack {
+                Button("Show in Finder") { NSWorkspace.shared.open(CrashReporter.shared.directory) }
+                Button("Report a Problem…") { Self.reportProblem() }
+            }
+        } header: {
+            Text("Diagnostics")
+        } footer: {
+            Text("macOS records crashes and hangs and hands them to Ulna. They stay on this Mac; nothing is sent unless you attach one to an issue.")
+        }
+        .onAppear { count = CrashReporter.shared.reports.count }
+    }
+
+    private static func reportProblem() {
+        let info = Bundle.main.infoDictionary
+        let version = "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
+        let body = "**Ulna** \(version)\n**macOS** \(ProcessInfo.processInfo.operatingSystemVersionString)\n\n**What happened**\n\n"
+        var components = URLComponents(string: "https://github.com/Syrthax/ulna/issues/new")
+        components?.queryItems = [URLQueryItem(name: "body", value: body)]
+        if let url = components?.url { NSWorkspace.shared.open(url) }
     }
 }
 

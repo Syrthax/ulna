@@ -16,7 +16,7 @@ struct ToolchainProblemSheet: View {
                     .font(.system(size: 26, weight: .medium))
                     .foregroundStyle(.orange)
                     .frame(width: 40, height: 40)
-                    .glassEffect(.regular.tint(.orange.opacity(0.18)), in: .rect(cornerRadius: 10))
+                    .ulnaGlassEffect(.regular.tint(.orange.opacity(0.18)), in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title).font(.headline)
                     Text(message).font(.callout).foregroundStyle(.secondary)

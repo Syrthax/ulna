@@ -95,6 +95,20 @@ extension EditorController {
         goToLine(forward ? (starts.first { $0 > line } ?? starts[0]) : (starts.last { $0 < line } ?? starts[starts.count - 1]))
     }
 
+    // MARK: - VoiceOver
+
+    /// Names the editor after its file and offers the actions that otherwise live in the gutter or on the pointer.
+    func updateAccessibility() {
+        textView.setAccessibilityLabel(document.map { "Editor, \($0.name)" } ?? "Editor")
+        textView.setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Next Change") { [weak self] in self?.goToChange(forward: true); return true },
+            NSAccessibilityCustomAction(name: "Previous Change") { [weak self] in self?.goToChange(forward: false); return true },
+            NSAccessibilityCustomAction(name: "Fold Block") { [weak self] in self?.foldAtCaret(); return true },
+            NSAccessibilityCustomAction(name: "Unfold Block") { [weak self] in self?.unfoldAtCaret(); return true },
+            NSAccessibilityCustomAction(name: "Next Merge Conflict") { [weak self] in self?.goToConflict(forward: true); return true },
+        ])
+    }
+
     // MARK: - Saved view
 
     func restoreView(cursor: Int, scrollY: Double) {

@@ -185,6 +185,7 @@ private struct FileNodeView: View {
             InlineNameField(edit: edit, workspace: workspace, symbol: symbol)
         } else {
             Label { Text(entry.name) } icon: { icon() }
+                .accessibilityLabel(entry.isDirectory ? "\(entry.name), folder" : entry.name)
                 .accessibilityIdentifier("file.\(entry.name)")
         }
     }

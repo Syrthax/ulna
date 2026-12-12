@@ -120,7 +120,7 @@ private struct TerminalTab: View {
         .padding(.trailing, 6)
         .padding(.vertical, 3)
         .contentShape(.capsule)
-        .glassEffect(isActive ? .regular.interactive() : .identity, in: .capsule)
+        .ulnaGlassEffect(isActive ? .regular.interactive() : .identity, in: .capsule)
         .glassEffectID(isActive ? "activeTerminal" : session.id.uuidString, in: namespace)
         .onHover { isHovering = $0 }
         .onTapGesture { withAnimation(.snappy) { model.activate(session) } }

@@ -53,6 +53,8 @@ final class WorkspaceModel {
 
     /// A file's diff shown in place of the editor, from the Source Control list.
     var gitDiff: GitDiffRequest?
+    /// The Problems panel under the editor.
+    var showProblems = false
     /// Open files' committed text for gutter markers. `.some(nil)` means "not comparable" (ignored file).
     @ObservationIgnored var gutterBase: [URL: String?] = [:]
     @ObservationIgnored var gutterTasks: [EditorDocument.ID: Task<Void, Never>] = [:]
@@ -340,6 +342,13 @@ final class WorkspaceModel {
 
     func goToLine(_ line: Int) {
         activeDocument?.editor.goTo(line: line)
+    }
+
+    /// Every known problem, language servers and extensions together.
+    var allDiagnostics: [URL: [Diagnostic]] {
+        var merged = language?.diagnostics ?? [:]
+        for (url, items) in extensionHost.allDiagnostics { merged[url, default: []] += items }
+        return merged
     }
 
     func diagnostics(for document: EditorDocument) -> [Diagnostic] {

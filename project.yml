@@ -8,8 +8,9 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "0.3.1"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0.0"
+    # Sparkle compares this number, so it only ever goes up (the 0.x betas were all 1).
+    CURRENT_PROJECT_VERSION: "100"
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
@@ -21,6 +22,9 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.11.2
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 targets:
   Ulna:
     type: application
@@ -36,6 +40,8 @@ targets:
         product: UlnaHost
       - package: SwiftTerm
         product: SwiftTerm
+      - package: Sparkle
+        product: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.ulna.Ulna
@@ -47,6 +53,11 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Updates: Sparkle reads the appcast attached to the newest GitHub release and checks its EdDSA signature.
+        INFOPLIST_KEY_SUFeedURL: "https://github.com/Syrthax/ulna/releases/latest/download/appcast.xml"
+        INFOPLIST_KEY_SUPublicEDKey: "SZA0yL33vDlxxuMMxkh6/CmxNpcNifr1MGClkXJlTNc="
+        INFOPLIST_KEY_SUEnableAutomaticChecks: YES
+        INFOPLIST_KEY_SUScheduledCheckInterval: 86400
     preBuildScripts:
       - name: SwiftLint
         basedOnDependencyAnalysis: false

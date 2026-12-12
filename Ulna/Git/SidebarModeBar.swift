@@ -74,7 +74,7 @@ struct SidebarModeBar: View {
                 .frame(width: 34, height: 28)
         }
         .buttonStyle(.plain)
-        .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.18)).interactive() : .regular.interactive(), in: .capsule)
+        .ulnaGlassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.18)).interactive() : .regular.interactive(), in: .capsule)
         .help(help)
         .accessibilityLabel(mode.title)
         .accessibilityIdentifier(id)

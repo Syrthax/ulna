@@ -11,7 +11,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     let ruler: LineNumberRulerView
     let undo = UndoManager()
     private(set) var theme: EditorTheme
-    weak var document: EditorDocument?
+    weak var document: EditorDocument? { didSet { updateAccessibility() } }
 
     /// Called after every user edit (the text has already changed).
     var onTextChange: (() -> Void)?
@@ -119,6 +119,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         textView.typingAttributes = [.font: theme.font, .foregroundColor: theme.foreground]
         textView.textContainerInset = NSSize(width: 6, height: 8)
         textView.setAccessibilityLabel("Editor")
+        textView.setAccessibilityHelp("Source code. Use the Code menu for folding, changes and merge conflicts.")
         textView.setAccessibilityIdentifier("editor.textView")
 
         // Soft wrap. TextKit 2 does not draw reliably with an unbounded (non-wrapping) container width,

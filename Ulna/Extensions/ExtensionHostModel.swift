@@ -96,6 +96,15 @@ final class ExtensionHostModel {
         return Array(out.prefix(8))
     }
 
+    /// Every file's diagnostics from every extension.
+    var allDiagnostics: [URL: [Diagnostic]] {
+        var merged: [URL: [Diagnostic]] = [:]
+        for owner in diagnosticsByOwner.values {
+            for (url, items) in owner { merged[url, default: []] += items }
+        }
+        return merged
+    }
+
     func diagnostics(for url: URL) -> [Diagnostic] {
         diagnosticsByOwner.values.flatMap { $0[url.standardizedFileURL] ?? [] }
     }

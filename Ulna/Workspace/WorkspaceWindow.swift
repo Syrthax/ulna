@@ -122,6 +122,10 @@ struct WorkspaceWindow: View {
             VStack(spacing: 0) {
                 editorArea
                     .frame(maxHeight: .infinity)
+                if workspace.showProblems {
+                    ProblemsPanel(workspace: workspace)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if workspace.terminals.isVisible {
                     TerminalPanel(
                         model: workspace.terminals, maxHeight: max(proxy.size.height - 160, 120),
@@ -131,6 +135,7 @@ struct WorkspaceWindow: View {
                 }
             }
             .animation(.snappy(duration: 0.2), value: workspace.terminals.isVisible)
+            .animation(.snappy(duration: 0.2), value: workspace.showProblems)
         }
         .overlay(alignment: .topTrailing) {
             ToastStack(center: workspace.toasts) { location in

@@ -114,6 +114,28 @@ actor EventLog {
         await client.shutdown()
     }
 
+    @Test func survivesTwoCrashesInARow() async throws {
+        let extensions = try installFixture()
+        defer { try? FileManager.default.removeItem(at: extensions) }
+        let messages = LockedBox<[String]>([])
+        guard let (client, log, data) = try await makeClient(extensions: extensions, messages: messages) else { return }
+        defer { try? FileManager.default.removeItem(at: data) }
+        await client.start()
+        #expect(await log.wait { if case .state(.running) = $0 { true } else { false } })
+        await client.openDocument(uri: "file:///tmp/c.txt", languageId: "plaintext", version: 1, text: "abcd")
+        for round in 1...2 {
+            let pid = await client.processIdentifier
+            if let pid { kill(pid, SIGKILL) }
+            #expect(await log.waitForCount(round) { if case .state(.restarting) = $0 { true } else { false } })
+            #expect(await log.waitForCount(round + 1) { if case .state(.running) = $0 { true } else { false } })
+        }
+        // No terminal failure, and the document is still known to the new host.
+        let failed = await log.events.contains { if case .state(.failed) = $0 { true } else { false } }
+        #expect(!failed)
+        #expect(await client.hover(uri: "file:///tmp/c.txt", line: 0, character: 1) == ["hover 0:1 hi"])
+        await client.shutdown()
+    }
+
     @Test func supportsWebviewsTreesTerminalsAndEdits() async throws {
         let extensions = FileManager.default.temporaryDirectory.appendingPathComponent("ulna-webby-\(UUID().uuidString)")
         let folder = extensions.appendingPathComponent("ulna-test.webby-1.0.0")

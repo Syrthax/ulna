@@ -83,7 +83,7 @@ private struct ToastCard: View {
         .overlay(alignment: .bottom) { countdown }
         .frame(width: width)
         .contentShape(.rect(cornerRadius: 16))
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+        .ulnaGlassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
         .offset(x: dragOffset)
         .opacity(1 - Double(min(max(dragOffset, 0) / width, 1)) * 0.8)
         .onHover { isHovered = $0 }

@@ -142,6 +142,8 @@ struct GitDiffView: View {
         .padding(.vertical, 1)
         .background(background(line.kind))
         .foregroundStyle(line.kind == .noNewline ? Color.secondary : Color.primary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(line))
     }
 
     private func number(_ value: Int?) -> some View {
@@ -149,6 +151,15 @@ struct GitDiffView: View {
             .frame(width: 44, alignment: .trailing)
             .foregroundStyle(.tertiary)
             .padding(.trailing, 6)
+    }
+
+    private func spoken(_ line: DiffLine) -> String {
+        switch line.kind {
+        case .added: "Added line \(line.newNumber ?? 0): \(line.text)"
+        case .removed: "Removed line \(line.oldNumber ?? 0): \(line.text)"
+        case .context: "Line \(line.newNumber ?? 0): \(line.text)"
+        case .noNewline: "No newline at end of file"
+        }
     }
 
     private func sign(_ kind: DiffLine.Kind) -> String {
