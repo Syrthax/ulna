@@ -32,6 +32,8 @@ public struct HostExtension: Sendable, Hashable, Identifiable {
     public var id: String
     public var displayName: String
     public var version: String
+    /// Absolute path of the extension's logo, if it ships one.
+    public var iconPath: String?
 }
 
 public struct HostStatusItem: Sendable, Hashable, Identifiable {
@@ -175,7 +177,7 @@ public actor ExtensionHostClient {
         var commands: [HostCommand] = []
         for item in reply["extensions"]?.array ?? [] {
             guard let id = item["id"]?.string else { continue }
-            extensions.append(HostExtension(id: id, displayName: item["displayName"]?.string ?? id, version: item["version"]?.string ?? ""))
+            extensions.append(HostExtension(id: id, displayName: item["displayName"]?.string ?? id, version: item["version"]?.string ?? "", iconPath: item["icon"]?.string))
             for command in item["commands"]?.array ?? [] {
                 guard let name = command["command"]?.string else { continue }
                 commands.append(HostCommand(

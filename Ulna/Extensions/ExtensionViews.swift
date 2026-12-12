@@ -191,6 +191,20 @@ struct ContainerIcon: View {
     }
 }
 
+/// An extension's own logo, or a puzzle piece.
+struct ExtensionLogo: View {
+    let path: String?
+
+    var body: some View {
+        if let path, let image = NSImage(contentsOfFile: path) {
+            let _ = { image.size = NSSize(width: 16, height: 16) }()
+            Image(nsImage: image).resizable().scaledToFit().frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
+        } else {
+            Image(systemName: "puzzlepiece.extension")
+        }
+    }
+}
+
 // MARK: - Tree view
 
 struct ExtensionTreeView: View {
@@ -355,6 +369,16 @@ struct ExtensionToolbarItems: ToolbarContent {
                     ContainerIcon(container: container)
                 }
                 .help(container.title)
+            }
+            ForEach(host.commandOnlyExtensions) { ext in
+                Menu {
+                    ForEach(host.commands.filter { $0.extensionID == ext.id }.prefix(40)) { command in
+                        Button(command.title) { host.run(command.command) }
+                    }
+                } label: {
+                    ExtensionLogo(path: ext.iconPath)
+                }
+                .help(ext.displayName)
             }
             if !host.extensions.isEmpty {
                 Menu {

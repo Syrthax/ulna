@@ -992,7 +992,7 @@ const handlers = {
     state.extensions = loadExtensions(state.extensionsRoot);
     state.started = true;
     const summary = state.extensions.map((e) => ({
-      id: e.id, name: e.packageJSON.name, displayName: (typeof nls(e.dir, e.packageJSON.displayName) === 'string' && !String(nls(e.dir, e.packageJSON.displayName)).startsWith('%')) ? nls(e.dir, e.packageJSON.displayName) : e.packageJSON.name, version: e.packageJSON.version,
+      id: e.id, icon: (typeof e.packageJSON.icon === 'string' && /\.(png|jpe?g|svg)$/i.test(e.packageJSON.icon)) ? path.join(e.dir, e.packageJSON.icon) : undefined, name: e.packageJSON.name, displayName: (typeof nls(e.dir, e.packageJSON.displayName) === 'string' && !String(nls(e.dir, e.packageJSON.displayName)).startsWith('%')) ? nls(e.dir, e.packageJSON.displayName) : e.packageJSON.name, version: e.packageJSON.version,
       commands: ((e.packageJSON.contributes || {}).commands || []).map((c) => ({ command: c.command, title: String(nls(e.dir, typeof c.title === 'string' ? c.title : (c.title && c.title.value) || c.command)), category: typeof c.category === 'string' ? String(nls(e.dir, c.category)) : undefined })),
     }));
     // Startup activation happens after the reply, so a slow extension never delays the app.

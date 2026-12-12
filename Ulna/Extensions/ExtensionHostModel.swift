@@ -79,6 +79,13 @@ final class ExtensionHostModel {
     var logText: String { log.joined() }
     var activePanel: WebviewController? { panels.first { $0.id == activePanelID } }
     /// Containers shown as toolbar icons: primary ones, or the secondary-sidebar ones when an extension has no primary.
+    /// Extensions with commands but no sidebar view of their own (Live Preview, Prettier, ...): they get a menu icon.
+    var commandOnlyExtensions: [HostExtension] {
+        let withViews = Set(containers.map(\.extensionID))
+        let withCommands = Set(commands.map(\.extensionID))
+        return Array(extensions.filter { !withViews.contains($0.id) && withCommands.contains($0.id) }.prefix(6))
+    }
+
     var toolbarContainers: [HostViewContainer] {
         // One icon per extension: its first primary container (or, failing that, its first secondary one).
         var seen = Set<String>()
