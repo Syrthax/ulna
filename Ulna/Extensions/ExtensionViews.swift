@@ -256,6 +256,7 @@ private struct ExtensionTreeRow: View {
         .padding(.vertical, 3)
         .padding(.trailing, 6)
         .contentShape(Rectangle())
+        .ulnaHoverHighlight(cornerRadius: 5)
         .help(row.node.tooltip ?? row.node.label)
         .onTapGesture {
             if row.node.collapsible { Task { await model.toggle(row.node) } }
@@ -339,7 +340,7 @@ struct WebviewPanelView: View {
                 Spacer()
                 Button("Close", systemImage: "xmark") { host.closePanel(controller) }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.ulnaIcon(inset: 3))
                     .help("Close panel")
             }
             .padding(.horizontal, 12)

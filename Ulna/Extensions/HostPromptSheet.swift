@@ -18,9 +18,9 @@ struct HostPromptSheet: View {
                 Text(message).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
-                    Button("Dismiss", role: .cancel) { host.answer(.null) }
+                    Button("Dismiss", role: .cancel) { host.answer(.null) }.ulnaHoverLift()
                     ForEach(buttons, id: \.self) { title in
-                        Button(title) { host.answer(.string(title)) }
+                        Button(title) { host.answer(.string(title)) }.ulnaHoverLift()
                     }
                 }
             case .pick(let placeholder, let items, let many):
@@ -32,13 +32,14 @@ struct HostPromptSheet: View {
                 .frame(minHeight: 160)
                 HStack {
                     Spacer()
-                    Button("Cancel", role: .cancel) { host.answer(.null) }
+                    Button("Cancel", role: .cancel) { host.answer(.null) }.ulnaHoverLift()
                     Button("OK") {
                         let chosen = items.filter { picked.contains($0) }
                         host.answer(many ? .array(chosen.map(JSONValue.string)) : (chosen.first.map(JSONValue.string) ?? .null))
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(picked.isEmpty)
+                    .ulnaHoverLift()
                 }
             case .input(let message, let value, let placeholder):
                 if !message.isEmpty { Text(message).font(.headline) }
@@ -48,8 +49,8 @@ struct HostPromptSheet: View {
                     .onSubmit { host.answer(.string(text)) }
                 HStack {
                     Spacer()
-                    Button("Cancel", role: .cancel) { host.answer(.null) }
-                    Button("OK") { host.answer(.string(text)) }.keyboardShortcut(.defaultAction)
+                    Button("Cancel", role: .cancel) { host.answer(.null) }.ulnaHoverLift()
+                    Button("OK") { host.answer(.string(text)) }.keyboardShortcut(.defaultAction).ulnaHoverLift()
                 }
             }
         }

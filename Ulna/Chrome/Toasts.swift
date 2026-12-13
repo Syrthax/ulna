@@ -129,9 +129,8 @@ private struct ToastCard: View {
                 .frame(width: 20, height: 20)
                 .contentShape(.circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaIcon(inset: 0, circular: true))
         .foregroundStyle(.secondary)
-        .background(.quaternary.opacity(isHovered ? 1 : 0), in: .circle)
         .help("Dismiss")
         .accessibilityLabel("Dismiss notification")
     }

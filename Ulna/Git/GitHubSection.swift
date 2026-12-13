@@ -12,7 +12,7 @@ struct GitHubSection: View {
                 Button { git.openOnGitHub() } label: {
                     Label(repo.fullName, systemImage: "link").lineLimit(1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.ulnaHover)
                 .contextMenu {
                     Button("Open Repository") { git.openOnGitHub() }
                     Button("Open Pull Requests") { git.openOnGitHub("/pulls") }
@@ -76,7 +76,7 @@ struct GitHubSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaHover)
         .help("Open #\(number) on GitHub")
     }
 }

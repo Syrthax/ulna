@@ -13,7 +13,7 @@ struct FindBar: View {
             if find.isReplaceVisible { replaceRow }
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
+        .buttonStyle(.ulnaIcon(inset: 3))
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .ulnaGlass(cornerRadius: 12)
@@ -93,6 +93,7 @@ struct FindBar: View {
         }
         .toggleStyle(.button)
         .buttonStyle(.borderless)
+        .ulnaHoverHighlight()
         .help(help)
     }
 

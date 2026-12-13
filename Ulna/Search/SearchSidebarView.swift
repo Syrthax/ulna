@@ -47,7 +47,7 @@ struct SearchSidebarView: View {
                     model.showReplace.toggle()
                 }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.ulnaIcon(inset: 3))
                 .help("Toggle Replace (⇧⌘H)")
                 field("Search", text: $model.query, focus: true) {
                     toggle("Aa", $model.caseSensitive, "Match Case")
@@ -61,7 +61,7 @@ struct SearchSidebarView: View {
                     field(model.useRegex ? "Replace ($1 for groups)" : "Replace", text: $model.replacement) {
                         Button("Replace All", systemImage: "arrow.right.square.fill") { confirmReplaceAll = true }
                             .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.ulnaIcon(inset: 3))
                             .disabled(model.results.isEmpty)
                             .help("Replace All")
                     }
@@ -74,7 +74,7 @@ struct SearchSidebarView: View {
             HStack {
                 Button(model.showFilters ? "Hide Filters" : "Show Filters", systemImage: "ellipsis") { model.showFilters.toggle() }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.ulnaIcon(inset: 3))
                     .help("Include / exclude files")
                 Text(summary)
                     .font(.caption)
@@ -116,6 +116,7 @@ struct SearchSidebarView: View {
         }
         .toggleStyle(.button)
         .buttonStyle(.borderless)
+        .ulnaHoverHighlight()
         .help(help)
     }
 
@@ -165,12 +166,12 @@ struct SearchSidebarView: View {
             if model.showReplace {
                 Button("Replace in File", systemImage: "arrow.right.square") { model.replace([file], in: workspace) }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.ulnaIcon(inset: 2))
                     .help("Replace in This File")
             }
             Button("Dismiss", systemImage: "xmark") { model.dismiss(file) }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.ulnaIcon(inset: 2))
                 .help("Dismiss")
             Text("\(file.matches.count)")
                 .font(.caption2.monospacedDigit())
@@ -180,6 +181,7 @@ struct SearchSidebarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
+        .ulnaHoverHighlight(cornerRadius: 5)
         .contentShape(.rect)
         .onTapGesture {
             if collapsed { model.collapsed.remove(file.url) } else { model.collapsed.insert(file.url) }
@@ -203,12 +205,12 @@ struct SearchSidebarView: View {
                     model.replace([SearchFileResult(url: file.url, matches: [match])], in: workspace)
                 }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.ulnaIcon(inset: 2))
                 .help("Replace")
             }
             Button("Dismiss", systemImage: "xmark") { model.dismiss(file, match: match) }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.ulnaIcon(inset: 2))
                 .help("Dismiss")
             Text("\(match.line + 1)")
                 .font(.caption2.monospacedDigit())
@@ -217,6 +219,7 @@ struct SearchSidebarView: View {
         .padding(.leading, 34)
         .padding(.trailing, 10)
         .padding(.vertical, 3)
+        .ulnaHoverHighlight(cornerRadius: 4)
         .contentShape(.rect)
         .onTapGesture { workspace.reveal(match, in: file.url) }
         .accessibilityElement(children: .combine)

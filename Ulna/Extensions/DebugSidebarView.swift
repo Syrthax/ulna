@@ -34,10 +34,10 @@ struct DebugSidebarView: View {
                     Button("Open in Editor", systemImage: "arrow.up.forward.square") {
                         if let file = host.exportLog() { workspace.open(file) }
                     }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("Open the host output in the editor")
+                    .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Open the host output in the editor")
                     .disabled(host.log.isEmpty)
                     Button("Clear", systemImage: "trash") { host.clearLog() }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("Clear output")
+                        .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Clear output")
                         .disabled(host.log.isEmpty)
                 }
             }
@@ -57,12 +57,15 @@ struct DebugSidebarView: View {
                 Label(name.map { "Run \($0)" } ?? "Run File", systemImage: "play.fill").frame(maxWidth: .infinity, alignment: .leading)
             }
             .disabled(!workspace.canRunActiveFile)
+            .ulnaHoverLift()
         case .checking:
             Label("Checking toolchain…", systemImage: "hourglass")
             Button("Cancel", systemImage: "stop.fill") { workspace.runner.stop() }
+            .ulnaHoverLift()
         case .running:
             Label("Running…", systemImage: "play.circle.fill").foregroundStyle(.green)
             Button("Stop", systemImage: "stop.fill", role: .destructive) { workspace.runner.stop() }
+            .ulnaHoverLift()
         }
     }
 
@@ -72,7 +75,7 @@ struct DebugSidebarView: View {
             Text(title)
             Spacer()
             Button("Restart", systemImage: "arrow.clockwise") { host.restart() }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Restart the extension host")
+                .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Restart the extension host")
         }
         if let problem = host.problem {
             Text(problem).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

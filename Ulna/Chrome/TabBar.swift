@@ -91,7 +91,7 @@ private struct TabItem: View {
                 .frame(width: 16, height: 16)
                 .contentShape(.circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaIcon(inset: 0, circular: true))
         .foregroundStyle(.secondary)
         .opacity(isActive || isHovering || document.isDirty ? 1 : 0)
         .accessibilityLabel("Close \(document.name)")

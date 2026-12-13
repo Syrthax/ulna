@@ -84,7 +84,7 @@ struct TerminalPanel: View {
     private func panelButton(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: symbol, action: action)
             .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
+            .buttonStyle(.ulnaIcon(inset: 3))
             .frame(width: 26, height: 24)
             .contentShape(Rectangle())
             .help(help)
@@ -110,7 +110,7 @@ private struct TerminalTab: View {
                 .lineLimit(1)
             Button("Kill", systemImage: "xmark") { model.kill(session) }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.ulnaIcon(inset: 2, circular: true))
                 .font(.caption2.weight(.bold))
                 .frame(width: 14, height: 14)
                 .opacity(isHovering || isActive ? 1 : 0)

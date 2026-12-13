@@ -59,13 +59,13 @@ struct ExtensionDetailView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     actionButton
-                    Button("Open on Open VSX") { NSWorkspace.shared.open(OpenVSXClient.pageURL(for: item)) }
+                    Button("Open on Open VSX") { NSWorkspace.shared.open(OpenVSXClient.pageURL(for: item)) }.ulnaHoverLift()
                 }
                 .padding(.top, 4)
             }
             Spacer(minLength: 0)
             Button("Close", systemImage: "xmark", action: onClose)
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Close")
+                .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Close")
         }
         .padding(20)
     }
@@ -75,11 +75,11 @@ struct ExtensionDetailView: View {
             DownloadRing(state: state, size: 28, toggle: { model.togglePause(item.id) }, cancel: { model.cancelDownload(item.id) })
         } else if let installed {
             if installed.version != item.version {
-                Button("Update") { model.install(item) }.buttonStyle(.borderedProminent)
+                Button("Update") { model.install(item) }.buttonStyle(.borderedProminent).ulnaHoverLift()
             }
-            Button("Uninstall", role: .destructive) { model.uninstall(installed) }
+            Button("Uninstall", role: .destructive) { model.uninstall(installed) }.ulnaHoverLift()
         } else {
-            Button("Install") { model.install(item) }.buttonStyle(.borderedProminent)
+            Button("Install") { model.install(item) }.buttonStyle(.borderedProminent).ulnaHoverLift()
         }
     }
 }

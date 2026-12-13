@@ -40,7 +40,7 @@ struct DownloadRing: View {
             .frame(width: size, height: size)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaIcon(inset: 2, circular: true))
         .disabled(state.isInstalling)
         .contextMenu { Button("Cancel Download", role: .destructive, action: cancel) }
         .help(state.isInstalling ? "Installing…" : state.isPaused ? "Resume download" : "Pause download")

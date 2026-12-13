@@ -99,10 +99,10 @@ private struct MarketplaceRow: View {
             if version == item.version {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Installed")
             } else {
-                Button("Update") { model.install(item) }.controlSize(.small).buttonStyle(.bordered)
+                Button("Update") { model.install(item) }.controlSize(.small).buttonStyle(.bordered).ulnaHoverLift()
             }
         } else {
-            Button("Install") { model.install(item) }.controlSize(.small).buttonStyle(.bordered)
+            Button("Install") { model.install(item) }.controlSize(.small).buttonStyle(.bordered).ulnaHoverLift()
         }
     }
 }

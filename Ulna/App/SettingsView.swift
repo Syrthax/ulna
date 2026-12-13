@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UlnaCore
 
 /// Settings window (⌘,). Every change applies immediately, including to files and terminals already open.
 struct SettingsView: View {
@@ -9,6 +10,8 @@ struct SettingsView: View {
             Tab("Editor", systemImage: "character.cursor.ibeam") { EditorSettings() }
             Tab("Terminal", systemImage: "terminal") { TerminalSettings() }
             Tab("Run", systemImage: "play.circle") { RunSettings() }
+            Tab("Updates", systemImage: "arrow.triangle.2.circlepath") { UpdatesSettingsView() }
+            Tab("GitHub", systemImage: "chevron.left.forwardslash.chevron.right") { GitHubSettingsView() }
         }
         .scenePadding()
         .frame(width: 560)
@@ -31,7 +34,7 @@ private struct GeneralSettings: View {
                             Button { appearance = option.rawValue } label: {
                                 AppearanceSwatch(option: option, isSelected: appearance == option.rawValue)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.ulnaHover)
                             .accessibilityLabel(option.title)
                             .accessibilityAddTraits(appearance == option.rawValue ? .isSelected : [])
                         }
@@ -40,29 +43,10 @@ private struct GeneralSettings: View {
             } footer: {
                 Text("Editor colours follow it: VS Code Light Modern or Dark Modern.")
             }
-            UpdateSettings()
             DiagnosticsSettings()
         }
         .formStyle(.grouped)
-        .frame(height: 470)
-    }
-}
-
-private struct UpdateSettings: View {
-    @Bindable private var updater = UpdaterModel.shared
-
-    var body: some View {
-        Section("Updates") {
-            Toggle("Check for updates automatically", isOn: $updater.automaticChecks)
-                .disabled(!updater.canCheck)
-            Toggle("Download and install updates automatically", isOn: $updater.automaticDownloads)
-                .disabled(!updater.canCheck || !updater.automaticChecks)
-            Text("Ulna looks at the newest GitHub release once a day. A newer, signed version is installed when you quit, so the next launch is up to date.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Button("Check Now") { updater.checkForUpdates() }
-                .disabled(!updater.canCheck)
-        }
+        .frame(height: 400)
     }
 }
 
@@ -74,7 +58,9 @@ private struct DiagnosticsSettings: View {
             LabeledContent("Saved reports", value: count == 0 ? "None" : "\(count)")
             HStack {
                 Button("Show in Finder") { NSWorkspace.shared.open(CrashReporter.shared.directory) }
+                    .ulnaHoverLift()
                 Button("Report a Problem…") { Self.reportProblem() }
+                    .ulnaHoverLift()
             }
         } header: {
             Text("Diagnostics")
@@ -85,12 +71,7 @@ private struct DiagnosticsSettings: View {
     }
 
     private static func reportProblem() {
-        let info = Bundle.main.infoDictionary
-        let version = "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
-        let body = "**Ulna** \(version)\n**macOS** \(ProcessInfo.processInfo.operatingSystemVersionString)\n\n**What happened**\n\n"
-        var components = URLComponents(string: "https://github.com/Syrthax/ulna/issues/new")
-        components?.queryItems = [URLQueryItem(name: "body", value: body)]
-        if let url = components?.url { NSWorkspace.shared.open(url) }
+        if let url = AppInfo.newIssueURL { NSWorkspace.shared.open(url) }
     }
 }
 

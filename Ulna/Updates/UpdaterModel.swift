@@ -1,15 +1,44 @@
+import Foundation
 import Observation
 import Sparkle
 
+/// What the updater is doing right now, as shown on the Updates settings page.
+enum UpdateStatus: Equatable {
+    case idle
+    case checking
+    case upToDate
+    case available(version: String)
+    case downloading(version: String?)
+    case installing(version: String?)
+    case readyToInstall(version: String?)
+    case failed(message: String)
+}
+
+/// Events forwarded from Sparkle's delegate callbacks (which may arrive on any thread) to the main actor.
+enum UpdateEvent: Sendable {
+    case foundUpdate(version: String)
+    case noUpdate
+    case willDownload(version: String)
+    case extracting
+    case willInstall
+    case userChoice(install: Bool, version: String)
+    case failed(message: String)
+    case cycleFinished(failed: Bool)
+}
+
 /// Software updates through Sparkle. The feed is the appcast attached to the newest GitHub release; every update is
-/// checked against the EdDSA public key in Info.plist before it is installed.
+/// checked against the EdDSA public key in Info.plist before it is installed. Sparkle's own window still performs the
+/// install; this model only mirrors what it reports so Settings can show live status.
 @MainActor
 @Observable
 final class UpdaterModel {
     static let shared = UpdaterModel()
 
     @ObservationIgnored private let controller: SPUStandardUpdaterController
+    @ObservationIgnored private let delegate: UpdaterDelegate
     private(set) var canCheck = false
+    private(set) var status = UpdateStatus.idle
+    private(set) var lastCheckDate: Date?
     var automaticChecks: Bool {
         didSet { controller.updater.automaticallyChecksForUpdates = automaticChecks }
     }
@@ -26,11 +55,106 @@ final class UpdaterModel {
         #else
         let start = true
         #endif
-        controller = SPUStandardUpdaterController(startingUpdater: start, updaterDelegate: nil, userDriverDelegate: nil)
+        let delegate = UpdaterDelegate { event in
+            Task { @MainActor in UpdaterModel.shared.handle(event) }
+        }
+        self.delegate = delegate
+        controller = SPUStandardUpdaterController(startingUpdater: start, updaterDelegate: delegate, userDriverDelegate: nil)
         automaticChecks = controller.updater.automaticallyChecksForUpdates
         automaticDownloads = controller.updater.automaticallyDownloadsUpdates
+        lastCheckDate = controller.updater.lastUpdateCheckDate
         canCheck = start
     }
 
-    func checkForUpdates() { controller.checkForUpdates(nil) }
+    /// True while a check or an update is in flight (the button is disabled meanwhile).
+    var isBusy: Bool {
+        switch status {
+        case .checking, .downloading, .installing: true
+        default: false
+        }
+    }
+
+    func checkForUpdates() {
+        guard canCheck else { return }
+        if case .checking = status { return }
+        status = .checking
+        controller.checkForUpdates(nil)
+    }
+
+    func handle(_ event: UpdateEvent) {
+        lastCheckDate = controller.updater.lastUpdateCheckDate
+        switch event {
+        case .foundUpdate(let version):
+            status = .available(version: version)
+        case .noUpdate:
+            status = .upToDate
+        case .willDownload(let version):
+            status = .downloading(version: version)
+        case .extracting:
+            status = .installing(version: version)
+        case .willInstall:
+            status = .readyToInstall(version: version)
+        case .userChoice(let install, let version):
+            // Installing starts the download; "Later"/"Skip" leaves the update on offer.
+            status = install ? .downloading(version: version) : .available(version: version)
+        case .failed(let message):
+            status = .failed(message: message)
+        case .cycleFinished(let failed):
+            // A check that ended without a verdict (e.g. the user closed Sparkle's window) goes back to resting.
+            if case .checking = status, !failed { status = .upToDate }
+        }
+    }
+
+    private var version: String? {
+        switch status {
+        case .available(let ver): ver
+        case .downloading(let ver), .installing(let ver), .readyToInstall(let ver): ver
+        default: nil
+        }
+    }
+}
+
+/// Sparkle's callbacks, flattened into `UpdateEvent`s. Methods are `nonisolated`, so nothing here touches
+/// main-actor state; the handler hops to the main actor itself.
+private final class UpdaterDelegate: NSObject, SPUUpdaterDelegate, @unchecked Sendable {
+    private let handler: @Sendable (UpdateEvent) -> Void
+    init(handler: @escaping @Sendable (UpdateEvent) -> Void) { self.handler = handler }
+
+    private static func isNoUpdate(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == SUSparkleErrorDomain && ns.code == Int(SUError.noUpdateError.rawValue)
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        handler(.foundUpdate(version: item.displayVersionString))
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
+        handler(.noUpdate)
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        handler(.willDownload(version: item.displayVersionString))
+    }
+
+    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        handler(.extracting)
+    }
+
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        handler(.willInstall)
+    }
+
+    func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem, state: SPUUserUpdateState) {
+        handler(.userChoice(install: choice == .install, version: item.displayVersionString))
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        guard !Self.isNoUpdate(error) else { return }
+        handler(.failed(message: error.localizedDescription))
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        handler(.cycleFinished(failed: error.map { !Self.isNoUpdate($0) } ?? false))
+    }
 }

@@ -22,9 +22,9 @@ struct GitHubProfileRow: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .buttonStyle(.ulnaIcon(inset: 6, cornerRadius: 8))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
         .popover(isPresented: $showMenu, arrowEdge: .top) { menu }
         .help(account.user.map { "Signed in to GitHub as \($0.login)" } ?? "Sign in to GitHub")
         .accessibilityIdentifier("sidebar.github")
@@ -58,7 +58,7 @@ struct GitHubProfileRow: View {
                 .padding(.horizontal, 8)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaHover)
     }
 
     private var title: String {

@@ -70,6 +70,7 @@ struct GitSidebarView: View {
         } actions: {
             Button("Initialize Repository") { git.initializeRepository() }
                 .buttonStyle(.borderedProminent)
+                .ulnaHoverLift()
                 .disabled(git.busy != nil)
         }
     }
@@ -108,7 +109,7 @@ struct GitSidebarView: View {
                 Spacer(minLength: 0)
                 if git.busy != nil { ProgressView().controlSize(.small) }
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await git.refresh(includeGitHub: true) } }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("Refresh")
+                    .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Refresh")
             }
             HStack(spacing: 6) {
                 syncButton("Pull", symbol: "arrow.down", count: git.status.behind, help: "Pull (fast-forward only)") { git.pull() }
@@ -174,6 +175,7 @@ struct GitSidebarView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
+        .ulnaHoverLift()
         .controlSize(.small)
         .help(help)
         .accessibilityLabel(title)
@@ -193,6 +195,7 @@ struct GitSidebarView: View {
                 Label("Commit", systemImage: "checkmark").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .ulnaHoverLift()
             .disabled(git.busy != nil || git.status.staged.isEmpty
                       || git.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .help(git.status.staged.isEmpty ? "Stage changes to commit them" : "Commit staged changes")
@@ -216,16 +219,16 @@ struct GitSidebarView: View {
                     if key == "conflicts" {
                         if git.merging {
                             Button("Abort Merge", systemImage: "xmark.circle") { git.abortMerge() }
-                                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Abort the merge")
+                                .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Abort the merge")
                         }
                     } else if key == "staged" {
                         Button("Unstage All", systemImage: "minus") { git.unstageAll() }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Unstage all changes")
+                            .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Unstage all changes")
                     } else if key == "changes" {
                         Button("Discard All", systemImage: "arrow.uturn.backward") { pendingDiscard = changes }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Discard all changes")
+                            .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Discard all changes")
                         Button("Stage All", systemImage: "plus") { git.stageAll() }
-                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Stage all changes")
+                            .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Stage all changes")
                     }
                 }
             }
@@ -287,7 +290,7 @@ private struct ChangeRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.ulnaHover)
             if hovering {
                 if staged {
                     iconButton("Unstage", "minus") { git.unstage([change]) }
@@ -334,7 +337,7 @@ private struct ChangeRow: View {
 
     private func iconButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: symbol, action: action)
-            .labelStyle(.iconOnly).buttonStyle(.borderless).help(title)
+            .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 1, cornerRadius: 4)).help(title)
     }
 
     /// A click shows the changes; conflicted files open in the editor, where the markers can be resolved.

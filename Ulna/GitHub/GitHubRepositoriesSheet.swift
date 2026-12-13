@@ -84,7 +84,7 @@ struct GitHubRepositoriesSheet: View {
             HStack {
                 Text("Open from GitHub").font(.title3.weight(.semibold))
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).ulnaHoverLift()
             }
             .padding(16)
             if account.user == nil {
@@ -115,7 +115,7 @@ struct GitHubRepositoriesSheet: View {
         } description: {
             Text("Sign in to GitHub to see your repositories here.")
         } actions: {
-            Button("Sign In…") { dismiss(); account.presentSignIn() }.buttonStyle(.borderedProminent)
+            Button("Sign In…") { dismiss(); account.presentSignIn() }.buttonStyle(.borderedProminent).ulnaHoverLift()
         }
     }
 
@@ -129,7 +129,7 @@ struct GitHubRepositoriesSheet: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("Retry") { Task { await model.reload(known: RecentFolders.all) } }
+                Button("Retry") { Task { await model.reload(known: RecentFolders.all) } }.ulnaHoverLift()
             }
         case .loaded:
             List(model.filtered) { repository in
@@ -170,7 +170,7 @@ struct GitHubRepositoriesSheet: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaIcon(inset: 3, cornerRadius: 8))
         .disabled(model.cloning != nil)
     }
 }

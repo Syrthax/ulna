@@ -70,7 +70,7 @@ struct GitDiffView: View {
                 .keyboardShortcut(.cancelAction)
                 .help("Close the diff (Esc)")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.ulnaIcon(inset: 4))
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
@@ -116,7 +116,7 @@ struct GitDiffView: View {
                     }
                 }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.ulnaIcon(inset: 3))
             .font(.caption)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

@@ -78,7 +78,7 @@ struct ProblemsPanel: View {
             Spacer()
             Button("Close Problems", systemImage: "xmark") { workspace.showProblems = false }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .buttonStyle(.ulnaIcon())
                 .help("Close (⇧⌘M)")
         }
         .font(.caption)
@@ -104,7 +104,7 @@ struct ProblemsPanel: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ulnaHover)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ProblemList.spoken(problem))
         .accessibilityHint("Opens the file at this problem")

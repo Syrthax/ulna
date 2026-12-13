@@ -32,6 +32,7 @@ struct GitHubSignInSheet: View {
             HStack {
                 Button("Not Now") { account.dismissSignIn() }
                     .keyboardShortcut(.cancelAction)
+                    .ulnaHoverLift()
                 Button {
                     account.startSignIn()
                 } label: {
@@ -40,6 +41,7 @@ struct GitHubSignInSheet: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(account.phase == .starting)
+                .ulnaHoverLift()
             }
             Text("You can sign in later from the profile button at the bottom of the sidebar.")
                 .font(.caption)
@@ -54,22 +56,24 @@ struct GitHubSignInSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Cancel") { account.dismissSignIn() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { account.dismissSignIn() }.keyboardShortcut(.cancelAction).ulnaHoverLift()
                 Button("Copy Code") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
                 }
+                .ulnaHoverLift()
                 Button("Open github.com/login/device") {
                     if let url = URL(string: "https://github.com/login/device") { NSWorkspace.shared.open(url) }
                 }
+                .ulnaHoverLift()
             }
             ProgressView("Waiting for approval…").controlSize(.small)
         case .failed(let message):
             Text("Couldn’t sign in").font(.title2.weight(.semibold))
             Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(6)
             HStack {
-                Button("Close") { account.dismissSignIn() }.keyboardShortcut(.cancelAction)
-                Button("Try Again") { account.startSignIn() }.buttonStyle(.borderedProminent)
+                Button("Close") { account.dismissSignIn() }.keyboardShortcut(.cancelAction).ulnaHoverLift()
+                Button("Try Again") { account.startSignIn() }.buttonStyle(.borderedProminent).ulnaHoverLift()
             }
         }
     }
@@ -86,12 +90,13 @@ struct GitHubSignInSheet: View {
             .background(.quaternary, in: .rect(cornerRadius: 8))
             .textSelection(.enabled)
         HStack {
-            Button("Not Now") { account.dismissSignIn() }.keyboardShortcut(.cancelAction)
+            Button("Not Now") { account.dismissSignIn() }.keyboardShortcut(.cancelAction).ulnaHoverLift()
             Button("Copy Command") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString("brew install gh", forType: .string)
             }
-            Button("Check Again") { Task { await account.refresh() } }.buttonStyle(.borderedProminent)
+            .ulnaHoverLift()
+            Button("Check Again") { Task { await account.refresh() } }.buttonStyle(.borderedProminent).ulnaHoverLift()
         }
     }
 }

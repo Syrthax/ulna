@@ -33,7 +33,7 @@ struct FileTreeView: View {
                         workspace.beginCreate(isFolder: nil, in: root)
                     }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.ulnaIcon(inset: 3))
                     .help("New file or folder: a name with an extension (or .gitignore, Dockerfile…) makes a file, otherwise a folder")
                     .accessibilityIdentifier("sidebar.newEntry")
                 }
@@ -108,7 +108,7 @@ private struct FileNodeView: View {
                             workspace.beginCreate(isFolder: false, in: entry.url)
                         }
                         .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.ulnaIcon(inset: 3))
                         .controlSize(.small)
                         .help("New File in \(entry.name)")
                         .accessibilityIdentifier("folder.newFile.\(entry.name)")
@@ -339,8 +339,9 @@ private struct FileSearchResults: View {
                             }
                         }
                     } icon: { FileIconView(url: hit.url) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.ulnaHover)
             }
         }
         .listStyle(.sidebar)

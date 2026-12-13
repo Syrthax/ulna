@@ -27,6 +27,7 @@ struct WelcomeView: View {
             .buttonStyle(.glassProminent)
             .controlSize(.large)
             .keyboardShortcut("o")
+            .ulnaHoverLift()
             .accessibilityIdentifier("welcome.openFolder")
 
             Button {
@@ -36,6 +37,7 @@ struct WelcomeView: View {
             }
             .buttonStyle(.glass)
             .controlSize(.large)
+            .ulnaHoverLift()
             .accessibilityIdentifier("welcome.github")
 
             if !recents.isEmpty {
@@ -61,7 +63,7 @@ struct WelcomeView: View {
                             .padding(.vertical, 5)
                             .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.ulnaIcon(inset: 0, cornerRadius: 8))
                     }
                 }
                 .frame(width: 380)

@@ -56,10 +56,12 @@ struct ToolchainProblemSheet: View {
                 Spacer()
                 Button("Close", action: onDismiss)
                     .keyboardShortcut(.cancelAction)
+                    .ulnaHoverLift()
                 if let first = commands.first {
                     Button("Run in Terminal") { onRunInTerminal(first.command) }
                         .keyboardShortcut(.defaultAction)
                         .help("Types the command into a new integrated terminal")
+                        .ulnaHoverLift()
                 }
             }
         }
@@ -131,6 +133,7 @@ private struct CommandRow: View {
                     .frame(minWidth: 64)
             }
             .buttonStyle(.glass)
+            .ulnaHoverLift()
             .help("Copy command")
             .accessibilityIdentifier("toolchain.copy")
         }
