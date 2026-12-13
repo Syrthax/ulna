@@ -210,6 +210,10 @@ struct WorkspaceWindow: View {
             Button("Open Folder", systemImage: "folder.badge.plus") { FolderPicker.present(for: workspace) }
                 .help("Open Folder (⌘O)")
         }
+        if UpdaterModel.shared.hasPendingUpdate {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) { UpdateBell(updater: UpdaterModel.shared) }
+        }
     }
 
     @ViewBuilder private var palette: some View {

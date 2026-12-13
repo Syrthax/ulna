@@ -103,25 +103,14 @@ private struct FileNodeView: View {
                 HStack(spacing: 4) {
                     label(symbol: isExpanded ? "folder.fill" : "folder") { FolderIconView(isExpanded: isExpanded) }
                     Spacer(minLength: 0)
-                    if isHovering, workspace.treeEdit == nil {
-                        Button("New File", systemImage: "plus") {
-                            workspace.beginCreate(isFolder: false, in: entry.url)
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.ulnaIcon(inset: 3))
-                        .controlSize(.small)
-                        .help("New File in \(entry.name)")
-                        .accessibilityIdentifier("folder.newFile.\(entry.name)")
-                    }
                 }
                 .contentShape(Rectangle())
                 .onHover { isHovering = $0 }
-                .ulnaHoverHighlight()
             }
             .tag(entry.url.standardizedFileURL)
             .draggable(entry.url)
             .dropDestination(for: URL.self) { urls, _ in dropped(urls, into: entry.url) } isTargeted: { targeted(isDropTarget: $0) }
-            .listRowBackground(isDropTarget ? RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.25)) : nil)
+            .listRowBackground(rowBackground)
             .onChange(of: isExpanded) { _, expanded in
                 if expanded { children = FileScanner.children(of: entry.url) }
             }
@@ -151,7 +140,8 @@ private struct FileNodeView: View {
             label(symbol: FileIcon.symbol(for: entry.url)) { FileIconView(url: entry.url) }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .ulnaHoverHighlight()
+                .onHover { isHovering = $0 }
+                .listRowBackground(rowBackground)
                 .tag(entry.url.standardizedFileURL)
                 .draggable(entry.url)
                 .dropDestination(for: URL.self) { urls, _ in dropped(urls, into: entry.url.deletingLastPathComponent()) }
@@ -171,6 +161,29 @@ private struct FileNodeView: View {
         }
     }
 
+    private var isSelected: Bool { workspace.treeSelection?.standardizedFileURL == entry.url.standardizedFileURL }
+
+    /// Hover and drop-target tint drawn on the whole row, so it matches the selection pill exactly.
+    @ViewBuilder private var rowBackground: some View {
+        if isDropTarget {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.25))
+        } else if isHovering, !isSelected {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07))
+        }
+    }
+
+    @State private var lastNameTap = Date.distantPast
+
+    /// Two quick clicks on the name text rename. Counted by hand from single taps so a click never waits to see
+    /// whether a second one is coming (a real double-tap recognizer delays and swallows single clicks in a List).
+    private func nameTapped() {
+        let now = Date()
+        defer { lastNameTap = now }
+        guard now.timeIntervalSince(lastNameTap) < NSEvent.doubleClickInterval, workspace.treeEdit == nil else { return }
+        lastNameTap = .distantPast
+        workspace.beginRename(entry.url)
+    }
+
     private func dropped(_ urls: [URL], into folder: URL) -> Bool {
         isDropTarget = false
         let done = workspace.drop(urls, into: folder)
@@ -179,15 +192,14 @@ private struct FileNodeView: View {
     }
 
     private func targeted(isDropTarget active: Bool) {
-        if active, !isDropTarget { Haptics.align() }
-        isDropTarget = active
+        if active != isDropTarget { isDropTarget = active }
     }
 
     @ViewBuilder private func label(symbol: String, @ViewBuilder icon: () -> some View) -> some View {
         if let edit = workspace.treeEdit, edit.isRenaming(entry.url) {
             InlineNameField(edit: edit, workspace: workspace, symbol: symbol)
         } else {
-            Label { Text(entry.name) } icon: { icon() }
+            Label { Text(entry.name).simultaneousGesture(TapGesture().onEnded { nameTapped() }) } icon: { icon() }
                 .accessibilityLabel(entry.isDirectory ? "\(entry.name), folder" : entry.name)
                 .accessibilityIdentifier("file.\(entry.name)")
         }
