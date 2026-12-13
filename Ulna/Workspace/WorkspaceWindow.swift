@@ -210,6 +210,10 @@ struct WorkspaceWindow: View {
             Button("Open Folder", systemImage: "folder.badge.plus") { FolderPicker.present(for: workspace) }
                 .help("Open Folder (⌘O)")
         }
+        if ServerInstaller.shared.activity != nil {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) { ServerInstallBell(installer: ServerInstaller.shared) }
+        }
         if UpdaterModel.shared.hasPendingUpdate {
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) { UpdateBell(updater: UpdaterModel.shared) }

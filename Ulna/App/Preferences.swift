@@ -13,6 +13,7 @@ enum Preferences {
         static let insertSpaces = "editor.insertSpaces"
         static let autoClosePairs = "editor.autoClosePairs"
         static let suggestOnType = "editor.suggestOnType"
+        static let autoInstallServers = "editor.autoInstallServers"
         static let lineNumbers = "editor.lineNumbers"
         static let formatOnSave = "editor.formatOnSave"
         static let wordWrap = "editor.wordWrap"
@@ -44,6 +45,7 @@ enum Preferences {
         Key.insertSpaces: true,
         Key.autoClosePairs: true,
         Key.suggestOnType: true,
+        Key.autoInstallServers: true,
         Key.lineNumbers: true,
         Key.formatOnSave: false,
         Key.wordWrap: true,
@@ -70,6 +72,7 @@ enum Preferences {
     static var insertSpaces: Bool { store.bool(forKey: Key.insertSpaces) }
     static var autoClosePairs: Bool { store.bool(forKey: Key.autoClosePairs) }
     static var suggestOnType: Bool { store.bool(forKey: Key.suggestOnType) }
+    static var autoInstallServers: Bool { store.bool(forKey: Key.autoInstallServers) }
     static var lineNumbers: Bool { store.bool(forKey: Key.lineNumbers) }
     static var formatOnSave: Bool { store.bool(forKey: Key.formatOnSave) }
     static var wordWrap: Bool { store.bool(forKey: Key.wordWrap) }

@@ -33,6 +33,7 @@ final class LanguageService {
 
     func server(for document: EditorDocument) async -> LanguageServer? {
         guard document.language != .plaintext else { return nil }
+        await ServerInstaller.shared.prepare()
         guard let server = await manager.server(for: document.language) else { return nil }
         if configuredServers.insert(server.config.id).inserted {
             await server.setApplyEditHandler { [weak self] edit in await self?.performApplyEdit(edit) ?? false }
@@ -57,7 +58,16 @@ final class LanguageService {
         let version = document.version
         let text = document.text
         Task {
-            guard let server = await server(for: document) else {
+            var found = await server(for: document)
+            // No server yet: install one on first use (announced on the toolbar bell), then try again.
+            if found == nil, Preferences.autoInstallServers, let recipe = ServerRegistry.installRecipe(for: language) {
+                status[language] = "Installing \(recipe.name) language server…"
+                if await ServerInstaller.shared.ensure(recipe) {
+                    await manager.retry(language)
+                    found = await server(for: document)
+                }
+            }
+            guard let server = found else {
                 if language != .plaintext {
                     status[language] = ServerRegistry.installHint(for: language).map { "No language server — \($0)" }
                         ?? "No language server"

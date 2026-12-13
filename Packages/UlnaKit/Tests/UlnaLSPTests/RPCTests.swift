@@ -270,3 +270,14 @@ struct CompletionRankingRegressionTests {
         #expect(CompletionRanking.rank(items, prefix: "PRI", memory: nil).last?.item.label == "printf")
     }
 }
+
+@Suite struct ServerRegistryCoverageTests {
+    @Test func installableLanguagesHaveRecipes() {
+        for id in ["python", "typescript", "javascript", "json", "css", "html", "shellscript", "yaml", "dockerfile", "php"] {
+            #expect(ServerRegistry.installRecipe(for: LanguageID(rawValue: id)) != nil, "\(id)")
+        }
+        #expect(ServerRegistry.installRecipe(for: LanguageID(rawValue: "java")) == nil)
+        #expect(ServerRegistry.installHint(for: LanguageID(rawValue: "java")) != nil)
+        #expect(ServerRegistry.installHint(for: LanguageID(rawValue: "python"))?.contains("pyright") == true)
+    }
+}

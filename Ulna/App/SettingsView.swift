@@ -128,6 +128,7 @@ private struct EditorSettings: View {
     @AppStorage(Key.wordWrap) private var wordWrap = true
     @AppStorage(Key.hoverInfo) private var hoverInfo = true
     @AppStorage(Key.suggestOnType) private var suggestOnType = true
+    @AppStorage(Key.autoInstallServers) private var autoInstallServers = true
     @AppStorage(Key.lineNumbers) private var lineNumbers = true
     @State private var families: [String] = []
 
@@ -160,6 +161,8 @@ private struct EditorSettings: View {
                 Toggle("Auto-close brackets and quotes", isOn: $autoClosePairs)
                 Toggle("Show suggestions while typing", isOn: $suggestOnType)
                     .help("When off, press ⌃Space to show suggestions.")
+                Toggle("Install language servers automatically", isOn: $autoInstallServers)
+                    .help("Downloads the language server for a file's language the first time you open one (needs internet).")
                 Toggle("Show line numbers", isOn: $lineNumbers)
                 Toggle("Wrap long lines", isOn: $wordWrap)
                     .help("When off, long lines scroll sideways. Toggle with ⌥Z.")
