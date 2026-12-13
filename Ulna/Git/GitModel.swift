@@ -105,15 +105,17 @@ final class GitModel {
             let (newStatus, newLog, newBranches, newStashes, remoteURL) =
                 await (statusResult, logResult, branchResult, stashResult, remote)
             guard token == generation else { return }
-            if case .success(let value) = newStatus, value != status { status = value }
-            if newLog != commits { commits = newLog }
-            if newBranches != branches { branches = newBranches }
-            if newStashes != stashes { stashes = newStashes }
+            // `revision` drives gutter markers and open diffs, so it only moves when git's state really changed.
+            var changed = false
+            if case .success(let value) = newStatus, value != status { status = value; changed = true }
+            if newLog != commits { commits = newLog; changed = true }
+            if newBranches != branches { branches = newBranches; changed = true }
+            if newStashes != stashes { stashes = newStashes; changed = true }
             let newRepo = remoteURL.flatMap { GitHubRepo.parse(remoteURL: $0) }
-            if newRepo != repo { repo = newRepo }
+            if newRepo != repo { repo = newRepo; changed = true }
             let isMerging = await client.isMerging()
-            if isMerging != merging { merging = isMerging }
-            revision += 1
+            if isMerging != merging { merging = isMerging; changed = true }
+            if changed { revision += 1 }
         } while needsRerun
         if includeGitHub { await refreshGitHub() }
     }

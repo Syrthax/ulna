@@ -21,6 +21,18 @@ public enum FileScanner {
         "Pods", ".venv", "venv", "__pycache__", "target", ".gradle", ".idea", ".DS_Store",
     ]
 
+    /// Whether a change at `path` is noise for the file watcher: it sits inside a folder that is never indexed
+    /// (dependencies, build output, caches) or is a `.DS_Store`. Builds and installs write thousands of files there,
+    /// and none of it can change what the editor, the file index or git status show.
+    /// Only the part below `root` counts, so a project that itself lives in a folder called `build` still works.
+    public static func isIgnoredForWatching(_ path: String, root: String) -> Bool {
+        var relative = Substring(path)
+        if path.hasPrefix(root) { relative = path.dropFirst(root.count) }
+        else if !path.contains("/.git") { return false } // different spelling of the root (symlink): can't tell, so don't ignore
+        for component in relative.split(separator: "/") where indexExcludes.contains(String(component)) { return true }
+        return false
+    }
+
     /// Names hidden from the sidebar entirely.
     public static let hidden: Set<String> = [".DS_Store", ".git"]
 

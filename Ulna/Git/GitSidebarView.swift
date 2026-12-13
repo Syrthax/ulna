@@ -33,7 +33,8 @@ struct GitSidebarView: View {
             guard git.availability == .ready else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                if !Task.isCancelled { await git.refresh() }
+                // Nothing to show to anyone while the app is in the background; becoming active refreshes anyway.
+                if !Task.isCancelled, NSApplication.shared.isActive { await git.refresh() }
             }
         }
         .confirmationDialog(

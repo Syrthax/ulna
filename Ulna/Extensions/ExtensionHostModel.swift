@@ -65,6 +65,8 @@ final class ExtensionHostModel {
     @ObservationIgnored private var openDocuments: [String: (language: String, version: Int, text: String)] = [:]
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private let maxLogLines = 2000
+    @ObservationIgnored private var changeTasks: [String: PendingChange] = [:]
+    @ObservationIgnored private let logFile = HostLogFile()
 
     init() {
         observer = NotificationCenter.default.addObserver(forName: .ulnaExtensionsChanged, object: nil, queue: .main) { [weak self] _ in
@@ -202,8 +204,31 @@ final class ExtensionHostModel {
         Task { await client.openDocument(uri: key, languageId: language, version: version, text: text) }
     }
 
+    /// Debounced like the language servers: every edit sends the whole text to the Node process, which then tells
+    /// every extension. Typing sends once, 150 ms after the last key; anything that asks the host about the text
+    /// (save, format, hover, commands) sends first.
     func didChange(_ document: EditorDocument) {
         let key = uri(document)
+        guard openDocuments[key] != nil else { return }
+        changeTasks[key]?.task.cancel()
+        let task = Task { [weak self, weak document] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, let document else { return }
+            self.flushChange(document)
+        }
+        changeTasks[key] = PendingChange(task: task, document: document)
+    }
+
+    private func flushAllChanges() {
+        for pending in Array(changeTasks.values) { if let document = pending.document { flushChange(document) } }
+    }
+
+    /// Sends a pending edit to the host right away.
+    func flushChange(_ document: EditorDocument) {
+        let key = uri(document)
+        guard let pending = changeTasks[key] else { return }
+        pending.task.cancel()
+        changeTasks[key] = nil
         guard openDocuments[key] != nil else { return }
         let version = document.version, text = document.text
         openDocuments[key] = (document.language.rawValue, version, text)
@@ -212,6 +237,7 @@ final class ExtensionHostModel {
     }
 
     func didSave(_ document: EditorDocument) {
+        flushChange(document)
         let text = document.text
         guard let client else { return }
         Task { await client.saveDocument(uri: uri(document), text: text) }
@@ -219,6 +245,7 @@ final class ExtensionHostModel {
 
     func didClose(_ document: EditorDocument) {
         let key = uri(document)
+        changeTasks.removeValue(forKey: key)?.task.cancel()
         openDocuments[key] = nil
         guard let client else { return }
         Task { await client.closeDocument(uri: key) }
@@ -228,6 +255,7 @@ final class ExtensionHostModel {
 
     func run(_ command: String, arguments: [JSONValue] = []) {
         guard let client else { return }
+        flushAllChanges()
         Task {
             do { _ = try await client.execute(command: command, arguments: arguments) } catch {
                 let message = (error as? RPCError)?.message ?? String(describing: error)
@@ -238,6 +266,7 @@ final class ExtensionHostModel {
 
     func hover(for document: EditorDocument, at position: TextPosition) async -> String? {
         guard let client else { return nil }
+        flushChange(document)
         let parts = await client.hover(uri: uri(document), line: position.line, character: position.character)
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
@@ -286,6 +315,7 @@ final class ExtensionHostModel {
     private func appendLog(channel: String, text: String) {
         let line = text.hasSuffix("\n") ? text : text + "\n"
         log.append("[\(channel)] \(line)")
+        logFile.append("[\(channel)] \(line)")
         #if DEBUG
         Self.mirror("[\(channel)] \(line)")
         #endif
@@ -514,6 +544,7 @@ final class ExtensionHostModel {
     @discardableResult
     func format(_ document: EditorDocument) async -> Bool {
         guard let client else { return false }
+        flushChange(document)
         let reply = await client.call("languages/provideFormatting", ["uri": .string(uri(document))], timeout: .seconds(30))
         let edits: [(range: TextSpan, text: String)] = (reply?["edits"]?.array ?? []).compactMap { raw in
             guard let sl = raw["range"]?["start"]?["line"]?.int, let sc = raw["range"]?["start"]?["character"]?.int,
@@ -563,4 +594,9 @@ final class ExtensionHostModel {
         }
     }
     #endif
+}
+
+private struct PendingChange {
+    let task: Task<Void, Never>
+    weak var document: EditorDocument?
 }

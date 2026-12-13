@@ -55,6 +55,11 @@ private struct UpdateSettings: View {
         Section("Updates") {
             Toggle("Check for updates automatically", isOn: $updater.automaticChecks)
                 .disabled(!updater.canCheck)
+            Toggle("Download and install updates automatically", isOn: $updater.automaticDownloads)
+                .disabled(!updater.canCheck || !updater.automaticChecks)
+            Text("Ulna looks at the newest GitHub release once a day. A newer, signed version is installed when you quit, so the next launch is up to date.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Button("Check Now") { updater.checkForUpdates() }
                 .disabled(!updater.canCheck)
         }

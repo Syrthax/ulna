@@ -76,3 +76,20 @@ struct LanguageAndFileTests {
         #expect(children == ["node_modules", "src"])
     }
 }
+
+@Suite("Watcher noise filter")
+struct WatcherFilterTests {
+    @Test func ignoresDependenciesAndBuildOutputBelowTheRoot() {
+        let root = "/Users/me/projects/app"
+        #expect(FileScanner.isIgnoredForWatching("\(root)/node_modules/react/index.js", root: root))
+        #expect(FileScanner.isIgnoredForWatching("\(root)/.git/index", root: root))
+        #expect(FileScanner.isIgnoredForWatching("\(root)/packages/web/dist/main.js", root: root))
+        #expect(!FileScanner.isIgnoredForWatching("\(root)/src/main.swift", root: root))
+    }
+
+    @Test func aProjectInsideABuildFolderStillWorks() {
+        let root = "/Users/me/build/app"
+        #expect(!FileScanner.isIgnoredForWatching("\(root)/src/main.swift", root: root))
+        #expect(FileScanner.isIgnoredForWatching("\(root)/build/out.o", root: root))
+    }
+}

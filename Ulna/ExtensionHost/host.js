@@ -29,14 +29,52 @@ function request(method, params) {
     send({ jsonrpc: '2.0', id, method, params });
   });
 }
-function log(channel, text) { notify('output/append', { channel, text: String(text) }); }
+// Output is rate limited: a chatty or crashing extension must not turn into constant work for this process and
+// for the app (every line is JSON-encoded, sent, decoded on the main thread and appended to the log).
+const LOG_LIMIT_PER_SECOND = 100;
+const LOG_MAX_CHARS = 8000;
+let logWindowStart = 0; let logWindowCount = 0; let logDropped = 0;
+let shuttingDown = false;
+function log(channel, text) {
+  if (shuttingDown) return;
+  const now = Date.now();
+  if (now - logWindowStart >= 1000) {
+    if (logDropped > 0) { const dropped = logDropped; logDropped = 0; logWindowStart = now; logWindowCount = 1; try { notify('output/append', { channel: 'Extension Host', text: `(${dropped} log lines dropped: too much output)` }); } catch (_) { /* pipe gone */ } }
+    else { logWindowStart = now; logWindowCount = 0; }
+  }
+  if (++logWindowCount > LOG_LIMIT_PER_SECOND) { logDropped++; return; }
+  let body = String(text);
+  if (body.length > LOG_MAX_CHARS) body = `${body.slice(0, LOG_MAX_CHARS)}… (${body.length - LOG_MAX_CHARS} more characters)`;
+  try { notify('output/append', { channel, text: body }); } catch (_) { /* pipe gone; the stdout error handler below exits */ }
+}
 
 // Extensions love console.log; stdout carries the protocol, so route it to the log.
 const fmt = (args) => args.map((a) => (typeof a === 'string' ? a : require('util').inspect(a))).join(' ');
 for (const level of ['log', 'info', 'warn', 'error', 'debug']) console[level] = (...args) => log('Extension Host', fmt(args));
 process.stdout.write = (chunk) => { log('Extension Host', chunk.toString()); return true; };
-process.on('uncaughtException', (error) => log('Extension Host', `Uncaught: ${error && error.stack || error}`));
-process.on('unhandledRejection', (error) => log('Extension Host', `Unhandled rejection: ${error && error.stack || error}`));
+// Losing the pipe to the app means nobody is listening any more: exit instead of trying to report it over that pipe.
+function die(code) { shuttingDown = true; process.exit(code); }
+process.stdout.on('error', () => die(0));
+process.stdin.on('error', () => die(0));
+
+// One broken extension must not take the others down, but it must not spin forever either. Errors are counted in a
+// sliding window; past the limit the host exits and the app's restart policy decides (it gives up after repeated crashes).
+const FAILURE_WINDOW_MS = 10000;
+const FAILURE_LIMIT = 25;
+const failureTimes = [];
+function noteFailure(kind, error) {
+  if (error && (error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED')) die(0);
+  const now = Date.now();
+  failureTimes.push(now);
+  while (failureTimes.length && now - failureTimes[0] > FAILURE_WINDOW_MS) failureTimes.shift();
+  if (failureTimes.length <= 5) log('Extension Host', `${kind}: ${error && error.stack || error}`);
+  if (failureTimes.length > FAILURE_LIMIT) {
+    log('Extension Host', `More than ${FAILURE_LIMIT} unhandled errors in ${FAILURE_WINDOW_MS / 1000}s (last: ${error && error.message || error}). Exiting so the app can restart or disable extensions.`);
+    shuttingDown = false; setTimeout(() => die(70), 50);
+  }
+}
+process.on('uncaughtException', (error) => noteFailure('Uncaught', error));
+process.on('unhandledRejection', (error) => noteFailure('Unhandled rejection', error));
 
 let inbox = Buffer.alloc(0);
 process.stdin.on('data', (chunk) => {

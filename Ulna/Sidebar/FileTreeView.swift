@@ -46,7 +46,12 @@ struct FileTreeView: View {
             return done
         }
         .task(id: workspace.treeGeneration) {
-            entries = FileScanner.children(of: root)
+            if entries.isEmpty { entries = FileScanner.children(of: root) }
+            else {
+                let url = root
+                let fresh = await Task.detached(priority: .userInitiated) { FileScanner.children(of: url) }.value
+                if fresh != entries { entries = fresh }
+            }
         }
         .onChange(of: workspace.treeSelection) { _, url in
             guard let url, !WorkspaceModel.isDirectory(url), FileManager.default.fileExists(atPath: url.path) else { return }
@@ -121,7 +126,13 @@ private struct FileNodeView: View {
                 if expanded { children = FileScanner.children(of: entry.url) }
             }
             .onChange(of: workspace.treeGeneration) { _, _ in
-                if isExpanded { children = FileScanner.children(of: entry.url) }
+                guard isExpanded else { return }
+                // Listing a folder touches the disk for every entry: keep that off the main thread.
+                let url = entry.url
+                Task {
+                    let fresh = await Task.detached(priority: .userInitiated) { FileScanner.children(of: url) }.value
+                    if fresh != children { children = fresh }
+                }
             }
             .onChange(of: workspace.treeEdit) { _, edit in
                 // Creating inside a collapsed folder opens it, so the name field is visible.

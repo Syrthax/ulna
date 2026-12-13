@@ -9,18 +9,21 @@ final class FileSystemWatcher {
     private var stream: FSEventStreamRef?
     private let onChange: @MainActor () -> Void
     private var pending: Task<Void, Never>?
+    nonisolated let rootPath: String
 
     init?(root: URL, onChange: @escaping @MainActor () -> Void) {
         self.onChange = onChange
+        self.rootPath = root.path
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil
         )
         let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
-            let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
-            let relevant = list.prefix(count).contains { !$0.contains("/.git/") && !$0.hasSuffix("/.git") }
-            guard relevant else { return }
             let watcher = Unmanaged<FileSystemWatcher>.fromOpaque(info).takeUnretainedValue()
+            let root = watcher.rootPath
+            let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
+            let relevant = list.prefix(count).contains { !FileScanner.isIgnoredForWatching($0, root: root) }
+            guard relevant else { return }
             MainActor.assumeIsolated { watcher.schedule() }
         }
         let flags = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)

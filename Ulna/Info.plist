@@ -12,5 +12,11 @@
     <true/>
     <key>SUScheduledCheckInterval</key>
     <integer>86400</integer>
+    <!-- Once a day Sparkle asks the feed for a newer release; when there is one it downloads it in the background,
+         checks the EdDSA signature and installs it when Ulna quits, so the next launch is already up to date. -->
+    <key>SUAllowsAutomaticUpdates</key>
+    <true/>
+    <key>SUAutomaticallyUpdate</key>
+    <true/>
 </dict>
 </plist>

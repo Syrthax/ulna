@@ -14,6 +14,11 @@ final class UpdaterModel {
         didSet { controller.updater.automaticallyChecksForUpdates = automaticChecks }
     }
 
+    /// Whether new versions are downloaded and installed without asking (on quit). Off: Sparkle asks first.
+    var automaticDownloads: Bool {
+        didSet { controller.updater.automaticallyDownloadsUpdates = automaticDownloads }
+    }
+
     private init() {
         #if DEBUG
         // Development builds never ask to replace themselves with a release.
@@ -23,6 +28,7 @@ final class UpdaterModel {
         #endif
         controller = SPUStandardUpdaterController(startingUpdater: start, updaterDelegate: nil, userDriverDelegate: nil)
         automaticChecks = controller.updater.automaticallyChecksForUpdates
+        automaticDownloads = controller.updater.automaticallyDownloadsUpdates
         canCheck = start
     }
 
