@@ -33,6 +33,8 @@ struct NavigationPoint: Equatable {
 /// What an editor asks the workspace to do at a position (⌘-click, the editor's context menu).
 enum EditorCommand: Int {
     case definition, typeDefinition, implementation, references, rename, format, codeActions, signatureHelp
+    /// A plain click on a function call: open its definition when that is another file of the project.
+    case followCall
 }
 
 enum NavigationKind {
@@ -92,6 +94,25 @@ extension WorkspaceModel {
         case .format: formatDocument()
         case .codeActions: showCodeActions()
         case .signatureHelp: showSignatureHelp()
+        case .followCall: followCall(in: document, at: position)
+        }
+    }
+
+    /// A click on a function call: if its definition is another file of the project, show it in a tab. Silent when
+    /// there is no server, no answer, the definition is here, or it is library code (that is for the hover).
+    private func followCall(in document: EditorDocument, at position: TextPosition?) {
+        guard Preferences.clickToOpenCall, let service = language, let position else { return }
+        Task {
+            guard await service.server(for: document) != nil else { return }
+            let found = await service.definition(document, at: position)
+            let root = service.root
+            let elsewhere = found.filter {
+                $0.uri.isFileURL && $0.uri.standardizedFileURL != document.url
+                    && !PackageOrigin.isPackage($0.uri, root: root)
+            }
+            // The click may have moved on while the server thought; only follow if this tab is still showing.
+            guard let target = elsewhere.first, activeDocument === document else { return }
+            jump(to: target)
         }
     }
 

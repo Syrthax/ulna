@@ -60,6 +60,16 @@ final class EditorIntelligence {
 
     /// What the pointer is over for hover purposes: an identifier, or — so every red underline answers — any
     /// character covered by a problem (punctuation, whitespace, an empty range drawn as one character).
+    /// The identifier under `point` when it is being called: followed (past spaces) by `(`.
+    func callIdentifier(at point: NSPoint) -> (offset: Int, range: NSRange)? {
+        guard let editor, let hit = identifier(at: point) else { return nil }
+        let text = editor.textView.string as NSString
+        var next = hit.range.upperBound
+        while next < text.length, text.character(at: next) == 0x20 || text.character(at: next) == 0x09 { next += 1 }
+        guard next < text.length, text.character(at: next) == 0x28 else { return nil }
+        return hit
+    }
+
     private func hoverTarget(at point: NSPoint) -> (offset: Int, range: NSRange)? {
         if let hit = identifier(at: point) { return hit }
         guard let editor, !editor.overlay.diagnostics.isEmpty else { return nil }
@@ -116,12 +126,26 @@ final class EditorIntelligence {
            let markdown = await service.hover(document, at: position) {
             sections.append(.markdown(markdown))
         }
+        // Library code never opens on click; say where it comes from instead.
+        if onWord, document.language != .plaintext, let service = editor.languageService,
+           let package = await packageName(of: document, at: position, service: service) {
+            sections.append(.markdown("📦 From **\(package)**"))
+        }
         guard !Task.isCancelled, hoverRange == hit.range, !sections.isEmpty,
               let target = editor.rectInContainer(forCharacterRange: hit.range) else { return }
         hoverPopup.show(
             sections, in: target.container, anchor: target.rect, preferAbove: false,
             bottomReserve: editor.scrollView.contentInsets.bottom
         )
+    }
+
+    private func packageName(of document: EditorDocument, at position: TextPosition, service: LanguageService) async -> String? {
+        let found = await service.definition(document, at: position).filter { $0.uri.isFileURL }
+        // Any project definition means it is ours; only report when every answer is library code.
+        guard !found.isEmpty else { return nil }
+        let names = found.map { PackageOrigin.name(of: $0.uri, root: service.root) }
+        guard !names.contains(where: { $0 == nil }) else { return nil }
+        return names.compactMap { $0 }.first
     }
 
     func hideHover() {

@@ -18,6 +18,7 @@ enum Preferences {
         static let formatOnSave = "editor.formatOnSave"
         static let wordWrap = "editor.wordWrap"
         static let hoverInfo = "editor.hoverInfo"
+        static let clickToOpenCall = "editor.clickToOpenCall"
         static let terminalFontSize = "terminal.fontSize"
         static let optionAsMeta = "terminal.optionAsMeta"
         static let clearBeforeRun = "run.clearTerminal"
@@ -50,6 +51,7 @@ enum Preferences {
         Key.formatOnSave: false,
         Key.wordWrap: true,
         Key.hoverInfo: true,
+        Key.clickToOpenCall: true,
         Key.terminalFontSize: 12.0,
         Key.optionAsMeta: false,
         Key.clearBeforeRun: false,
@@ -77,6 +79,7 @@ enum Preferences {
     static var formatOnSave: Bool { store.bool(forKey: Key.formatOnSave) }
     static var wordWrap: Bool { store.bool(forKey: Key.wordWrap) }
     static var hoverInfo: Bool { store.bool(forKey: Key.hoverInfo) }
+    static var clickToOpenCall: Bool { store.bool(forKey: Key.clickToOpenCall) }
     static var terminalFontSize: Double { clamp(store.double(forKey: Key.terminalFontSize), fontSizes, fallback: 12) }
     static var optionAsMeta: Bool { store.bool(forKey: Key.optionAsMeta) }
     static var clearBeforeRun: Bool { store.bool(forKey: Key.clearBeforeRun) }

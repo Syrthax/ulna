@@ -75,7 +75,25 @@ final class UlnaTextView: NSTextView {
         hoverTracking = area
     }
 
+    /// A control floating over the text (the change-review bar). While the pointer is on it the text keeps its hands
+    /// off the cursor, so the I-beam doesn't show through the buttons.
+    weak var floatingControl: NSView?
+
+    private func isOverFloatingControl(_ event: NSEvent) -> Bool {
+        guard let control = floatingControl, let parent = control.superview else { return false }
+        return control.frame.contains(parent.convert(event.locationInWindow, from: nil))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isOverFloatingControl(event) { return NSCursor.arrow.set() }
+        super.cursorUpdate(with: event)
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        if isOverFloatingControl(event) {
+            intelligence?.hideHover()
+            return NSCursor.arrow.set()
+        }
         super.mouseMoved(with: event)
         intelligence?.mouseMoved(
             at: convert(event.locationInWindow, from: nil),
@@ -103,7 +121,12 @@ final class UlnaTextView: NSTextView {
             onCommand?(.definition, hit.offset)
             return
         }
+        // A plain click on a function call: place the caret as usual, then (if it was a click, not a drag) offer
+        // the definition when it lives in another project file.
+        let callOffset = modifiers.isEmpty && event.clickCount == 1 && language != .plaintext && Preferences.clickToOpenCall
+            ? intelligence?.callIdentifier(at: point)?.offset : nil
         super.mouseDown(with: event)
+        if let callOffset, selectedRange().length == 0 { onCommand?(.followCall, callOffset) }
     }
 
     // MARK: - Context menu

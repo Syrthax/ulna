@@ -48,7 +48,6 @@ struct WorkspaceWindow: View {
             Alert(title: Text(notice.title), message: Text(notice.message))
         }
         .modifier(CloseConfirmation(workspace: workspace))
-        .modifier(ConflictConfirmation(workspace: workspace))
         .modifier(TrashConfirmation(workspace: workspace))
         .sheet(item: Binding(
             get: { workspace.runner.problem.map(IdentifiedProblem.init) },
@@ -319,30 +318,3 @@ private struct TrashConfirmation: ViewModifier {
     }
 }
 
-/// A file changed on disk while it had unsaved edits.
-private struct ConflictConfirmation: ViewModifier {
-    @Bindable var workspace: WorkspaceModel
-
-    func body(content: Content) -> some View {
-        content.alert(
-            "“\(workspace.conflict?.name ?? "")” changed on disk.",
-            isPresented: Binding(
-                get: { workspace.conflict != nil },
-                set: { if !$0 { workspace.conflict = nil } }
-            ),
-            presenting: workspace.conflict
-        ) { document in
-            Button("Keep My Version") {
-                document.acknowledgeDiskChange()
-                workspace.conflict = nil
-            }
-            .keyboardShortcut(.defaultAction)
-            Button("Reload from Disk", role: .destructive) {
-                document.reload()
-                workspace.conflict = nil
-            }
-        } message: { _ in
-            Text("You have unsaved changes. Reloading discards them.")
-        }
-    }
-}

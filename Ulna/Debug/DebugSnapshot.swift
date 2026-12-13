@@ -13,6 +13,29 @@ enum DebugSnapshot {
         }
     }
 
+    /// `-UlnaDebugFolder <dir> -UlnaDebugOpen <file> -UlnaDebugReplaceWith <file> -UlnaDebugReplaceAfter <s>`: opens the
+    /// folder and file, then overwrites the file on disk, as an AI tool would. Drives the diff review without UI scripting.
+    static func scheduleScenarioIfRequested() {
+        let defaults = UserDefaults.standard
+        guard let folder = defaults.string(forKey: "UlnaDebugFolder") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard let workspace = WorkspaceRegistry.shared.all.first else { return }
+            workspace.openFolder(URL(fileURLWithPath: folder))
+            if let file = defaults.string(forKey: "UlnaDebugOpen") { workspace.open(URL(fileURLWithPath: file)) }
+        }
+        if defaults.double(forKey: "UlnaDebugAcceptAfter") > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + defaults.double(forKey: "UlnaDebugAcceptAfter")) {
+                WorkspaceRegistry.shared.all.first?.activeDocument?.editor.acceptReview()
+            }
+        }
+        guard let file = defaults.string(forKey: "UlnaDebugOpen"), let source = defaults.string(forKey: "UlnaDebugReplaceWith") else { return }
+        let after = max(defaults.double(forKey: "UlnaDebugReplaceAfter"), 6)
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            try? FileManager.default.removeItem(atPath: file)
+            try? FileManager.default.copyItem(atPath: source, toPath: file)
+        }
+    }
+
     /// `CGWindowListCreateImage` is unavailable to Swift in new SDKs but still exported; debug use only.
     private static func windowImage(_ number: Int) -> CGImage? {
         typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
@@ -45,7 +68,7 @@ enum DebugSnapshot {
         var lines: [String] = ["window \(window.frame)"]
         func walk(_ view: NSView, depth: Int) {
             let name = String(describing: type(of: view))
-            let interesting = ["Editor", "Completion", "Glass", "Hosting"].contains { name.contains($0) }
+            let interesting = ["Editor", "Completion", "Glass", "Hosting", "Review", "Overlay"].contains { name.contains($0) }
             if view is NSScrollView || view is NSTextView || view is NSRulerView || interesting {
                 var line = String(repeating: "  ", count: depth) + "\(name) frame=\(view.frame) hidden=\(view.isHidden)"
                 if let textView = view as? NSTextView {

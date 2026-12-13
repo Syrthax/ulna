@@ -106,22 +106,31 @@ final class EditorDocument: Identifiable {
         isDirty = false
     }
 
-    enum ExternalChange { case none, reloaded, conflict, deleted }
+    enum ExternalChange { case none, reloaded, deleted }
 
-    /// Checks whether the file changed on disk. Clean documents reload silently; dirty ones report a conflict.
+    /// Checks whether the file changed on disk and, if so, shows the new text with what changed marked for review
+    /// (the old text is kept until the change is accepted or undone). Unsaved edits are part of the "old" text, so
+    /// Undo gives them back.
     func checkDisk() -> ExternalChange {
         guard FileManager.default.fileExists(atPath: url.path) else { return .deleted }
         let current = TextFile.modificationDate(of: url)
         guard let current, current != savedModificationDate else { return .none }
-        if isDirty { return .conflict }
-        return reload() ? .reloaded : .none
+        return reload(review: true) ? .reloaded : .none
     }
 
+    /// Reads the file again. With `review`, a visible editor keeps the text it had as the baseline of a diff;
+    /// without (Revert File), any review in progress is dropped.
     @discardableResult
-    func reload() -> Bool {
+    func reload(review: Bool = false) -> Bool {
         do {
             let file = try TextFile.read(url)
-            if let editorStorage { editorStorage.replaceAllText(file.text) } else { initialText = file.text }
+            let before = editorStorage?.text
+            if let editorStorage {
+                editorStorage.replaceAllText(file.text)
+                if review, let before, before != file.text { editorStorage.beginReview(base: before) } else if before != nil && !review { editorStorage.endReview() }
+            } else {
+                initialText = file.text
+            }
             lineEnding = file.lineEnding
             encoding = file.encoding
             savedModificationDate = file.modificationDate

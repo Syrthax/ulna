@@ -48,6 +48,7 @@ final class DiagnosticOverlayView: NSView {
         let origin = controller.textView.textContainerOrigin
         let visible = dirtyRect.intersection(bounds)
         drawConflicts(controller, layoutManager, origin: origin, visible: visible)
+        drawReview(controller, layoutManager, origin: origin, visible: visible)
         drawSelections(controller, layoutManager, origin: origin, visible: visible)
         drawBrackets(controller, layoutManager, origin: origin, visible: visible)
         drawFoldMarkers(controller, layoutManager, origin: origin, visible: visible)
@@ -122,7 +123,7 @@ final class DiagnosticOverlayView: NSView {
         let index = controller.lineIndex
         let starts = index.lineStarts
         let length = (textView.string as NSString).length
-        let firstOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: visible.minY))
+        let firstOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: max(visible.minY, origin.y + 1)))
         let lastOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: visible.maxY))
         let firstLine = index.line(containing: min(firstOffset, length))
         let lastLine = index.line(containing: min(lastOffset, length))
@@ -173,6 +174,73 @@ final class DiagnosticOverlayView: NSView {
                     x -= barWidth
                     bar.draw(at: NSPoint(x: x, y: rect.minY), withAttributes: divider)
                 }
+            }
+        }
+    }
+
+    // MARK: - Changes from disk
+
+    /// Green over lines that arrived, red (with the old text) in the room reserved where lines were removed.
+    private func drawReview(_ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint, visible: NSRect) {
+        guard !controller.reviewRegions.isEmpty else { return }
+        let textView = controller.textView
+        let index = controller.lineIndex
+        let starts = index.lineStarts
+        let length = (textView.string as NSString).length
+        // Which lines are on screen comes from the viewport, not from `visible`: that is only the dirty rect, which
+        // for a caret blink is a few points tall and would skip every region.
+        let viewport = textView.visibleRect
+        let firstOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: max(viewport.minY, origin.y + 1)))
+        let lastOffset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: viewport.maxY))
+        let firstLine = index.line(containing: min(firstOffset, length)) - 1
+        let lastLine = index.line(containing: min(lastOffset, length)) + 1
+        let width = max(bounds.width, textView.bounds.width)
+        let height = controller.reviewLineHeight
+
+        func lineRect(_ line: Int) -> NSRect? {
+            guard starts.indices.contains(line) else { return nil }
+            let end = line + 1 < starts.count ? starts[line + 1] - 1 : length
+            let range = NSRange(location: starts[line], length: max(end - starts[line], 1))
+            // The reserved spacing invalidates layout; segment frames of unlaid-out text come back empty or stale.
+            if let textRange = controller.textRange(for: range) { layout.ensureLayout(for: textRange) }
+            return rects(for: range, controller, layout, origin: origin).first
+        }
+
+        let removedFont = controller.theme.font
+        let removed: [NSAttributedString.Key: Any] = [.font: removedFont, .foregroundColor: NSColor.systemRed]
+        for region in controller.reviewRegions.prefix(500) {
+            let span = region.lines
+            if !span.isEmpty, span.upperBound >= firstLine, span.lowerBound <= lastLine {
+                let first = max(span.lowerBound, firstLine)
+                let last = min(span.upperBound - 1, lastLine)
+                if first <= last, let top = lineRect(first), let bottom = lineRect(last) {
+                    NSColor.systemGreen.withAlphaComponent(0.16).setFill()
+                    NSRect(x: 0, y: top.minY, width: width, height: bottom.maxY - top.minY).fill()
+                    NSColor.systemGreen.setFill()
+                    NSRect(x: 0, y: top.minY, width: 2, height: bottom.maxY - top.minY).fill()
+                }
+            }
+            guard let gap = controller.reviewGap(for: region), gap.line >= firstLine, gap.line <= lastLine,
+                  let anchor = lineRect(gap.line) else { continue }
+            let rows = EditorController.reviewRows(for: region)
+            let top = gap.above ? anchor.minY - height * CGFloat(rows) : anchor.maxY
+            let box = NSRect(x: 0, y: top, width: width, height: height * CGFloat(rows))
+            NSColor.systemRed.withAlphaComponent(0.14).setFill()
+            box.fill()
+            NSColor.systemRed.setFill()
+            NSRect(x: 0, y: box.minY, width: 2, height: box.height).fill()
+            let shown = region.oldLines.prefix(EditorController.reviewLineCap)
+            for (row, line) in shown.enumerated() {
+                let rowTop = box.minY + height * CGFloat(row)
+                guard rowTop + height >= visible.minY, rowTop <= visible.maxY else { continue }
+                let text = line.replacingOccurrences(of: "\t", with: String(repeating: " ", count: Preferences.tabSize)) as NSString
+                text.draw(at: NSPoint(x: origin.x + 5, y: rowTop), withAttributes: removed)
+            }
+            if region.removedCount > EditorController.reviewLineCap {
+                let more = "… \(region.removedCount - EditorController.reviewLineCap) more removed lines" as NSString
+                more.draw(at: NSPoint(x: origin.x + 5, y: box.maxY - height), withAttributes: [
+                    .font: removedFont, .foregroundColor: NSColor.systemRed.withAlphaComponent(0.7),
+                ])
             }
         }
     }

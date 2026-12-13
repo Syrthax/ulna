@@ -33,6 +33,13 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     var changeRegions: [LineChangeRegion] = []
     /// Merge-conflict blocks in the text.
     var conflicts: [ConflictBlock] = []
+    /// The text as it was before a change arrived from disk (an AI tool, a formatter, git), while the user is still
+    /// reviewing it. Nil when there is nothing to review.
+    var reviewBase: String?
+    /// What differs between `reviewBase` and the text now.
+    var reviewRegions: [LineChangeRegion] = []
+    var reviewTask: Task<Void, Never>?
+    lazy var reviewBar = ReviewBar()
     private var wrapApplied: Bool?
     private var scrollObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
@@ -316,6 +323,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         ruler.needsDisplay = true
         overlay.needsDisplay = true
         refreshConflicts()
+        if reviewBase != nil { refreshReview() }
         intelligence.hideHover()
         onTextChange?()
         if !textView.isTyping && !textView.applyingCompletion { completion.textDidChange() }

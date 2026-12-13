@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CrashReporter.shared.start()
         #if DEBUG
         DebugSnapshot.scheduleIfRequested()
+        DebugSnapshot.scheduleScenarioIfRequested()
         #endif
     }
 

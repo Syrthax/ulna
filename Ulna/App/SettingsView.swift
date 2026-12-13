@@ -127,6 +127,7 @@ private struct EditorSettings: View {
     @AppStorage(Key.formatOnSave) private var formatOnSave = false
     @AppStorage(Key.wordWrap) private var wordWrap = true
     @AppStorage(Key.hoverInfo) private var hoverInfo = true
+    @AppStorage(Key.clickToOpenCall) private var clickToOpenCall = true
     @AppStorage(Key.suggestOnType) private var suggestOnType = true
     @AppStorage(Key.autoInstallServers) private var autoInstallServers = true
     @AppStorage(Key.lineNumbers) private var lineNumbers = true
@@ -169,6 +170,11 @@ private struct EditorSettings: View {
             }
             Section("Language") {
                 Toggle("Show documentation and problems on hover", isOn: $hoverInfo)
+                Toggle("Click a function call to open its definition", isOn: $clickToOpenCall)
+                    .help(
+                        "Opens in a tab when the function is in another file of your project. "
+                            + "Package and library functions never open; hover them to see which package they come from."
+                    )
                 Toggle("Format files when saving", isOn: $formatOnSave)
                     .help("Uses the language server’s formatter, or a formatter extension. Never blocks saving.")
             }

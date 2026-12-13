@@ -16,12 +16,15 @@ final class LanguageService {
     /// Applies an edit a server sends on its own (`workspace/applyEdit`). Set by the workspace.
     @ObservationIgnored var applyEdit: ((WorkspaceEdit) -> Bool)?
 
+    /// The folder the servers work in; definitions outside it count as library code.
+    @ObservationIgnored let root: URL
     @ObservationIgnored private let manager: LanguageServerManager
     @ObservationIgnored private var configuredServers: Set<String> = []
     @ObservationIgnored private var changeTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>?
 
     init(root: URL) {
+        self.root = root
         manager = LanguageServerManager(root: root)
         let events = manager.events
         eventTask = Task { [weak self] in

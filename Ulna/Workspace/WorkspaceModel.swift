@@ -13,7 +13,6 @@ final class WorkspaceModel {
     var palette: PaletteMode?
     var notice: Notice?
     var pendingClose: EditorDocument?
-    var conflict: EditorDocument?
     private(set) var fileIndex: [URL] = []
     private(set) var language: LanguageService?
     private(set) var isIndexing = false
@@ -332,12 +331,7 @@ final class WorkspaceModel {
 
     /// Reloads files changed on disk. Called when the app becomes active.
     func checkExternalChanges() {
-        for document in documents {
-            switch document.checkDisk() {
-            case .conflict where conflict == nil: conflict = document
-            case .none, .reloaded, .deleted, .conflict: break
-            }
-        }
+        for document in documents { _ = document.checkDisk() }
     }
 
     func goToLine(_ line: Int) {
