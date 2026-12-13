@@ -93,8 +93,7 @@ text("TO RUN CODE", at: NSPoint(x: 460, y: 308), size: 9.5, weight: .bold, color
 text("python3 · node · go\nrust · java · dart", at: NSPoint(x: 460, y: 324), size: 11, weight: .medium, color: body, width: 160)
 text("whichever your\nprojects use", at: NSPoint(x: 460, y: 352), size: 10.5, color: color(0x6A6F84), width: 160)
 
-// First-launch note: the app isn't notarized, so macOS blocks it the first time. The Copy button is a real file
-// (placed over the right end of this box by make-dmg.sh).
+// First-launch note: the app isn't notarized, so macOS blocks it the first time. 
 let note = rect(28, 408, 604, 112)
 let notePath = NSBezierPath(roundedRect: note, xRadius: 14, yRadius: 14)
 color(0xFFF4E0, 0.9).setFill()
@@ -108,7 +107,6 @@ let commandBox = NSBezierPath(roundedRect: rect(44, 460, 452, 26), xRadius: 7, y
 color(0x2A2D3A).setFill()
 commandBox.fill()
 text("xattr -dr com.apple.quarantine /Applications/Ulna.app", at: NSPoint(x: 44, y: 466), size: 11.5, weight: .medium, color: color(0xE8EAF6), align: .center, width: 452, mono: true)
-text("Double-click “Copy Fix Command” to put it on your clipboard.", at: NSPoint(x: 44, y: 493), size: 10.5, color: color(0x6B4A10), width: 450)
 
 // Credit.
 text("Made with ❤️ by Sarthak and 🤖 Claude", at: NSPoint(x: 0, y: 531), size: 13, weight: .medium, color: color(0x4A4F63), align: .center, width: width)

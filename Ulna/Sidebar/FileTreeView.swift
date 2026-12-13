@@ -116,7 +116,7 @@ private struct FileNodeView: View {
                 }
                 .contentShape(Rectangle())
                 .onHover { isHovering = $0 }
-                .simultaneousGesture(renameGesture)
+                .ulnaHoverHighlight()
             }
             .tag(entry.url.standardizedFileURL)
             .draggable(entry.url)
@@ -149,8 +149,9 @@ private struct FileNodeView: View {
             }
         } else {
             label(symbol: FileIcon.symbol(for: entry.url)) { FileIconView(url: entry.url) }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .simultaneousGesture(renameGesture)
+                .ulnaHoverHighlight()
                 .tag(entry.url.standardizedFileURL)
                 .draggable(entry.url)
                 .dropDestination(for: URL.self) { urls, _ in dropped(urls, into: entry.url.deletingLastPathComponent()) }
@@ -167,15 +168,6 @@ private struct FileNodeView: View {
                     Divider()
                     commonMenu
                 }
-        }
-    }
-
-    /// A quick double click renames, with a tick under the finger.
-    private var renameGesture: some Gesture {
-        TapGesture(count: 2).onEnded {
-            guard workspace.treeEdit == nil else { return }
-            Haptics.tick()
-            workspace.beginRename(entry.url)
         }
     }
 
