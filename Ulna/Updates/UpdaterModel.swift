@@ -21,9 +21,17 @@ enum UpdateEvent: Sendable {
     case willDownload(version: String)
     case extracting
     case willInstall
+    /// Downloaded and verified; `install` quits Ulna, installs and relaunches right now.
+    case readyToRelaunch(version: String, install: InstallAction)
     case userChoice(install: Bool, version: String)
     case failed(message: String)
     case cycleFinished(failed: Bool)
+}
+
+/// Sparkle's "install now and relaunch" block, which Sparkle hands over without a Sendable promise. It is only ever
+/// called on the main actor.
+struct InstallAction: @unchecked Sendable {
+    let run: () -> Void
 }
 
 /// Software updates through Sparkle. The feed is the appcast attached to the newest GitHub release; every update is
@@ -41,6 +49,8 @@ final class UpdaterModel {
     private(set) var lastCheckDate: Date?
     /// The release notes (HTML) from the appcast entry of the update on offer.
     private(set) var releaseNotes: String?
+    /// Installs the downloaded update and relaunches; set once an update is downloaded and waiting.
+    private(set) var installNow: InstallAction?
 
     /// An update is on offer, downloading or waiting to install: the toolbar bell shows.
     var hasPendingUpdate: Bool {
@@ -110,6 +120,10 @@ final class UpdaterModel {
             status = .installing(version: version)
         case .willInstall:
             status = .readyToInstall(version: version)
+        case .readyToRelaunch(let version, let install):
+            status = .readyToInstall(version: version)
+            installNow = install
+            InstallPrompt.show(version: version) { [weak self] in self?.relaunchNow() }
         case .userChoice(let install, let version):
             // Installing starts the download; "Later"/"Skip" leaves the update on offer.
             status = install ? .downloading(version: version) : .available(version: version)
@@ -119,6 +133,12 @@ final class UpdaterModel {
             // A check that ended without a verdict (e.g. the user closed Sparkle's window) goes back to resting.
             if case .checking = status, !failed { status = .upToDate }
         }
+    }
+
+    func relaunchNow() {
+        guard let action = installNow else { return }
+        installNow = nil
+        action.run()
     }
 
     private var version: String? {
@@ -159,6 +179,14 @@ private final class UpdaterDelegate: NSObject, SPUUpdaterDelegate, @unchecked Se
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         handler(.willInstall)
+    }
+
+    /// The update is downloaded and would install when Ulna quits. Taking over the "install now" block lets
+    /// Ulna ask first (with a countdown) instead of leaving a downloaded update unapplied.
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        handler(.readyToRelaunch(version: item.displayVersionString, install: InstallAction(run: immediateInstallHandler)))
+        return true
     }
 
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem, state: SPUUserUpdateState) {

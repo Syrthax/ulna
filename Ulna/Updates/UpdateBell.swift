@@ -28,9 +28,14 @@ private struct UpdateNotesView: View {
             HStack {
                 Text(statusLine).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Install…") { close(); updater.checkForUpdates() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!updater.canCheck)
+                if updater.installNow != nil {
+                    Button("Install and Relaunch") { close(); updater.relaunchNow() }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Install…") { close(); updater.checkForUpdates() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!updater.canCheck)
+                }
             }
         }
         .padding(14)
@@ -40,7 +45,7 @@ private struct UpdateNotesView: View {
     private var statusLine: String {
         switch updater.status {
         case .downloading: "Downloading…"
-        case .readyToInstall: "Installs when Ulna quits"
+        case .readyToInstall: "Downloaded. Installs when Ulna quits"
         default: "Downloads automatically"
         }
     }
