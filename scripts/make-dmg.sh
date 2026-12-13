@@ -34,7 +34,6 @@ filesystem = "HFS+"
 files = [
     app,
     os.path.join(root, "scripts/dmg/Recommended Tools.command"),
-    os.path.join(root, "scripts/dmg/Copy Fix Command.command"),
 ]
 symlinks = {"Applications": "/Applications"}
 background = os.environ["ULNA_BACKGROUND"]
@@ -58,7 +57,6 @@ icon_locations = {
     "Ulna.app": (120, 165),
     "Applications": (290, 165),
     "Recommended Tools.command": (525, 165),
-    "Copy Fix Command.command": (565, 458),
 }
 PY
 
@@ -84,7 +82,7 @@ if view.get("backgroundType") != 2:
     problems.append("background picture is not set (backgroundType=%r)" % view.get("backgroundType"))
 if view.get("iconSize") != 80.0:
     problems.append("icon size is %r, expected 80" % view.get("iconSize"))
-for name in ("Ulna.app", "Applications", "Recommended Tools.command", "Copy Fix Command.command"):
+for name in ("Ulna.app", "Applications", "Recommended Tools.command"):
     if (name, b"Iloc") not in entries:
         problems.append("no position saved for " + name)
 if not os.path.exists(os.path.join(mount, ".background.png")):

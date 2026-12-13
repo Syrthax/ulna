@@ -16,7 +16,7 @@ enum UpdateStatus: Equatable {
 
 /// Events forwarded from Sparkle's delegate callbacks (which may arrive on any thread) to the main actor.
 enum UpdateEvent: Sendable {
-    case foundUpdate(version: String)
+    case foundUpdate(version: String, notes: String?)
     case noUpdate
     case willDownload(version: String)
     case extracting
@@ -39,6 +39,18 @@ final class UpdaterModel {
     private(set) var canCheck = false
     private(set) var status = UpdateStatus.idle
     private(set) var lastCheckDate: Date?
+    /// The release notes (HTML) from the appcast entry of the update on offer.
+    private(set) var releaseNotes: String?
+
+    /// An update is on offer, downloading or waiting to install: the toolbar bell shows.
+    var hasPendingUpdate: Bool {
+        switch status {
+        case .available, .downloading, .installing, .readyToInstall: true
+        default: false
+        }
+    }
+
+    var pendingVersion: String? { version }
     var automaticChecks: Bool {
         didSet { controller.updater.automaticallyChecksForUpdates = automaticChecks }
     }
@@ -64,6 +76,8 @@ final class UpdaterModel {
         automaticDownloads = controller.updater.automaticallyDownloadsUpdates
         lastCheckDate = controller.updater.lastUpdateCheckDate
         canCheck = start
+        // Look for a new version on every launch, not just once a day.
+        if start { controller.updater.checkForUpdatesInBackground() }
     }
 
     /// True while a check or an update is in flight (the button is disabled meanwhile).
@@ -84,8 +98,10 @@ final class UpdaterModel {
     func handle(_ event: UpdateEvent) {
         lastCheckDate = controller.updater.lastUpdateCheckDate
         switch event {
-        case .foundUpdate(let version):
+        case .foundUpdate(let version, let notes):
             status = .available(version: version)
+            releaseNotes = notes
+            UpdateNotifier.announce(version: version)
         case .noUpdate:
             status = .upToDate
         case .willDownload(let version):
@@ -126,7 +142,7 @@ private final class UpdaterDelegate: NSObject, SPUUpdaterDelegate, @unchecked Se
     }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        handler(.foundUpdate(version: item.displayVersionString))
+        handler(.foundUpdate(version: item.displayVersionString, notes: item.itemDescription))
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {

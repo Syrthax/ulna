@@ -109,6 +109,18 @@ if [ -n "$TOOLS" ]; then
     case "$SIGNATURE" in *edSignature*) ;; *) echo "error: could not sign the update archive" >&2; exit 1 ;; esac
     sed -i '' -E "s|length=\"[0-9]+\"|$SIGNATURE|" "$APPCAST_DIR/appcast.xml"
   fi
+  # Release notes: docs/release-notes/<version>.html goes into the appcast entry (Sparkle's dialog and Ulna's bell show it).
+  NOTES="$ROOT/docs/release-notes/$VERSION.html"
+  if [ -f "$NOTES" ]; then
+    python3 - "$APPCAST_DIR/appcast.xml" "$NOTES" <<'PY'
+import sys
+path, notes = sys.argv[1], open(sys.argv[2]).read().replace("]]>", "]]]]><![CDATA[>")
+xml = open(path).read()
+if "<description>" not in xml:
+    xml = xml.replace("<enclosure", "<description><![CDATA[%s]]></description>\n            <enclosure" % notes, 1)
+open(path, "w").write(xml)
+PY
+  fi
   cp "$APPCAST_DIR/appcast.xml" "$DIST/appcast.xml"
 else
   echo "warning: Sparkle's generate_appcast not found; no appcast written" >&2

@@ -72,9 +72,11 @@ struct SidebarModeBar: View {
             label()
                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                 .frame(width: 34, height: 28)
+                .contentShape(.capsule)   // the whole pill is clickable, not just the icon's opaque pixels
         }
-        .buttonStyle(.plain)
-        .ulnaGlassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.18)).interactive() : .regular.interactive(), in: .capsule)
+        .buttonStyle(.ulnaIcon(inset: 0, circular: true))
+        .ulnaGlassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.18)) : .regular, in: .capsule)
+        .contentShape(.capsule)
         .help(help)
         .accessibilityLabel(mode.title)
         .accessibilityIdentifier(id)
