@@ -212,7 +212,10 @@ final class CompletionController {
                 result.items = CompletionRanking.documentWords(
                     in: self.editor.text, excluding: self.fullWord(from: start),
                     keywords: SyntaxGrammar.for(self.editor.textView.language).completionKeywords,
-                    snippets: FallbackSnippets.templates(for: self.editor.textView.language)
+                    snippets: FallbackSnippets.templates(for: self.editor.textView.language),
+                    builtins: FallbackBuiltins.names(for: self.editor.textView.language),
+                    valueKeywordsOnly: self.expectsValue(before: start)
+                        ? FallbackBuiltins.nonValueKeywords(for: self.editor.textView.language) : []
                 )
             }
             self.items = result.items
@@ -448,6 +451,15 @@ final class CompletionController {
             location = range.location
         }
         return location
+    }
+
+    /// True when the word starts right after `=`, `(`, `,` and the like, where only a value can go.
+    private func expectsValue(before start: Int) -> Bool {
+        let ns = editor.textView.string as NSString
+        var location = start
+        while location > 0, [" ", "\t"].contains(ns.substring(with: NSRange(location: location - 1, length: 1))) { location -= 1 }
+        guard location > 0 else { return false }
+        return "=(,[{+-*/%<>!&|".contains(ns.substring(with: NSRange(location: location - 1, length: 1)))
     }
 
     private func prefix(from start: Int) -> String {

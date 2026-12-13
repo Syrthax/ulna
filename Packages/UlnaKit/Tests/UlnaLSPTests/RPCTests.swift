@@ -219,6 +219,19 @@ struct CompletionRankingTests {
         #expect(words == ["alpha", "let", "beta"]) // most frequent first
     }
 
+    @Test func fallbackOffersBuiltinsInAnEmptyFile() {
+        let python = LanguageID(rawValue: "python")
+        let items = CompletionRanking.documentWords(
+            in: "pri", excluding: "pri", builtins: FallbackBuiltins.names(for: python)
+        )
+        #expect(CompletionRanking.rank(items, prefix: "pri", memory: nil).first?.item.label == "print")
+        let afterEquals = CompletionRanking.documentWords(
+            in: "i=in", excluding: "in", keywords: ["in", "is"], builtins: FallbackBuiltins.names(for: python),
+            valueKeywordsOnly: FallbackBuiltins.nonValueKeywords(for: python)
+        )
+        #expect(CompletionRanking.rank(afterEquals, prefix: "in", memory: nil).first?.item.label == "int")
+    }
+
     @Test func fallbackOffersForSnippetThatExpands() throws {
         let items = CompletionRanking.documentWords(
             in: "print(1)\nfo", excluding: "fo", keywords: ["for", "from"],

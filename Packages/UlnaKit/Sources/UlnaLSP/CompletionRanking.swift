@@ -42,6 +42,7 @@ public enum CompletionRanking {
     /// document, most frequent first. `current` is the word being typed (never suggested to itself).
     public static func documentWords(
         in text: String, excluding current: String, keywords: [String] = [], snippets: [SnippetTemplate] = [],
+        builtins: [String] = [], valueKeywordsOnly excluded: Set<String> = [],
         limit: Int = 5000
     ) -> [CompletionItem] {
         var counts: [String: Int] = [:]
@@ -87,7 +88,16 @@ public enum CompletionRanking {
             ]
             if let item = CompletionItem(json: json, index: items.count) { items.append(item) }
         }
-        for keyword in keywords where keyword != current && !snippets.contains(where: { $0.label == keyword }) {
+        // Built-in names (print, int…) follow the document's own words but come before plain keywords.
+        let known = Set(order)
+        for (position, name) in builtins.enumerated() where name != current && !known.contains(name) {
+            let isType = name.first?.isUppercase == true
+            let kind: JSONValue = isType ? 7 : 3
+            let json: JSONValue = ["label": .string(name), "kind": kind, "sortText": .string("a9" + String(format: "%04d", position))]
+            if let item = CompletionItem(json: json, index: items.count) { items.append(item) }
+        }
+        for keyword in keywords where keyword != current && !excluded.contains(keyword)
+            && !snippets.contains(where: { $0.label == keyword }) {
             let json: JSONValue = ["label": .string(keyword), "kind": 14, "sortText": .string("b" + keyword)]
             if let item = CompletionItem(json: json, index: items.count) { items.append(item) }
         }
