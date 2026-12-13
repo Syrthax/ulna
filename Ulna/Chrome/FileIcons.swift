@@ -206,11 +206,13 @@ struct PythonLogo: View {
 struct FolderIconView: View {
     let isExpanded: Bool
     var size: CGFloat = 16
+    /// White on the selection pill, which is itself the accent colour.
+    var isSelected = false
 
     var body: some View {
         Image(systemName: isExpanded ? "folder.fill" : "folder")
             .font(.system(size: size * 0.8, weight: .medium))
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(isSelected ? Color.white : Color.accentColor)
             .frame(width: size + 2, height: size)
             .accessibilityHidden(true)
     }
