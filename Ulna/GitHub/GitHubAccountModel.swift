@@ -18,6 +18,9 @@ final class GitHubAccountModel {
     /// nil until the first check finishes.
     private(set) var state: GitHubAccountState?
     var showSignIn = false
+    /// Full profile and the last year of contributions, for Settings → GitHub. Loaded on demand.
+    private(set) var profile = Loadable<GitHubProfile>.idle
+    private(set) var contributions = Loadable<ContributionCalendar>.idle
     private(set) var phase = SignInPhase.idle
     @ObservationIgnored private var login: GitHubCLI.Login?
     @ObservationIgnored private var started = false
@@ -42,6 +45,24 @@ final class GitHubAccountModel {
 
     func refresh() async {
         state = await GitHubCLI.state()
+    }
+
+    /// Fetches the profile and contribution graph for the signed-in user. Cached until `force`.
+    func loadDetails(force: Bool = false) async {
+        if state == nil { await refresh() }
+        guard user != nil else {
+            profile = .idle
+            contributions = .idle
+            return
+        }
+        if !force, case .loaded = profile, case .loaded = contributions { return }
+        profile = .loading
+        contributions = .loading
+        async let fetchedProfile = GitHubCLI.profile()
+        async let fetchedCalendar = GitHubCLI.contributions()
+        let (loadedProfile, loadedCalendar) = await (fetchedProfile, fetchedCalendar)
+        profile = loadedProfile.map { .loaded($0) } ?? .failed
+        contributions = loadedCalendar.map { .loaded($0) } ?? .failed
     }
 
     func presentSignIn() {
@@ -91,6 +112,8 @@ final class GitHubAccountModel {
         Task {
             await GitHubCLI.signOut()
             await refresh()
+            profile = .idle
+            contributions = .idle
         }
     }
 }

@@ -48,3 +48,22 @@ struct GitHubTests {
         #expect(index.count == 3)
     }
 }
+
+@Suite struct GitHubProfileTests {
+    @Test func parsesProfile() throws {
+        let json = #"{"login":"octo","name":"Octo Cat","avatar_url":"https://a/b.png","html_url":"https://github.com/octo","bio":"hi","company":null,"location":"SF","public_repos":7,"followers":3,"following":2,"created_at":"2020-01-02T03:04:05Z"}"#
+        let profile = try #require(GitHubCLI.parseProfile(Data(json.utf8)))
+        #expect(profile.displayName == "Octo Cat")
+        #expect(profile.publicRepos == 7)
+        #expect(profile.company == nil)
+        #expect(profile.createdAt != nil)
+    }
+
+    @Test func parsesContributionCalendar() throws {
+        let json = #"{"data":{"viewer":{"contributionsCollection":{"contributionCalendar":{"totalContributions":5,"weeks":[{"contributionDays":[{"date":"2026-01-04","contributionCount":0,"contributionLevel":"NONE"},{"date":"2026-01-05","contributionCount":5,"contributionLevel":"FOURTH_QUARTILE"}]}]}}}}}"#
+        let calendar = try #require(GitHubCLI.parseContributions(Data(json.utf8)))
+        #expect(calendar.total == 5)
+        #expect(calendar.weeks.count == 1)
+        #expect(calendar.weeks[0].map(\.level) == [0, 4])
+    }
+}

@@ -32,7 +32,7 @@ public enum GitHubAccountState: Sendable, Equatable {
 
 /// Everything GitHub in Ulna goes through the `gh` command line tool and its login, so Ulna never stores a token.
 public enum GitHubCLI {
-    private static func environment() async -> [String: String] {
+    static func environment() async -> [String: String] {
         var env = await ShellEnvironment.resolve()
         env["GH_PROMPT_DISABLED"] = "1"
         env["NO_COLOR"] = "1"

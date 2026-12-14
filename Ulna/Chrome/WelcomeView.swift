@@ -26,7 +26,6 @@ struct WelcomeView: View {
             }
             .buttonStyle(.glassProminent)
             .controlSize(.large)
-            .keyboardShortcut("o")
             .ulnaHoverLift()
             .accessibilityIdentifier("welcome.openFolder")
 
@@ -84,9 +83,9 @@ struct EmptyEditorView: View {
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
-                shortcut("Go to File", "⌘P")
-                shortcut("Show All Commands", "⇧⌘P")
-                shortcut("Open Folder", "⌘O")
+                shortcut("Go to File", ShortcutStore.display(.goToFile))
+                shortcut("Show All Commands", ShortcutStore.display(.commandPalette))
+                shortcut("Open Folder", ShortcutStore.display(.openFolder))
             }
             .padding(18)
             .ulnaGlass(cornerRadius: 18)

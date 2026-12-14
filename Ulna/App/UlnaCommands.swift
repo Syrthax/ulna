@@ -5,6 +5,9 @@ import UlnaCore
 /// Menu bar. Every action also lives in the command palette.
 struct UlnaCommands: Commands {
     @FocusedValue(\.workspace) private var workspace
+    /// Re-reading the stored JSON here makes every menu pick up a shortcut changed in Settings right away.
+    @AppStorage(ShortcutStore.defaultsKey) private var shortcutsJSON = ""
+    private var shortcuts: ShortcutMap { ShortcutMap(json: shortcutsJSON) }
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
@@ -13,14 +16,14 @@ struct UlnaCommands: Commands {
         }
         CommandGroup(after: .newItem) {
             Button("New File…") { workspace?.beginCreate(isFolder: false) }
-                .keyboardShortcut("n", modifiers: [.command, .option])
+                .shortcut(.newFile, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
             Button("New Folder…") { workspace?.beginCreate(isFolder: true) }
-                .keyboardShortcut("n", modifiers: [.command, .control])
+                .shortcut(.newFolder, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
             Divider()
             Button("Open Folder…") { if let workspace { FolderPicker.present(for: workspace) } }
-                .keyboardShortcut("o")
+                .shortcut(.openFolder, in: shortcuts)
                 .disabled(workspace == nil)
             Menu("Open Recent") {
                 let recents = RecentItems.shared
@@ -42,69 +45,78 @@ struct UlnaCommands: Commands {
             .disabled(workspace == nil)
             Divider()
             Button("Go to File…") { workspace?.palette = .files }
-                .keyboardShortcut("p")
+                .shortcut(.goToFile, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
         }
 
         CommandGroup(after: .textEditing) {
             Button("Find in File") { workspace?.showFind() }
-                .keyboardShortcut("f")
+                .shortcut(.findInFile, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Find Next") { workspace?.find.step(1, in: workspace?.activeDocument?.editor) }
-                .keyboardShortcut("g")
+                .shortcut(.findNext, in: shortcuts)
                 .disabled(workspace?.find.isVisible != true)
             Button("Find Previous") { workspace?.find.step(-1, in: workspace?.activeDocument?.editor) }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .shortcut(.findPrevious, in: shortcuts)
+                .disabled(workspace?.find.isVisible != true)
+            Button("Match Case") { workspace?.find.caseSensitive.toggle() }
+                .shortcut(.findToggleCase, in: shortcuts)
+                .disabled(workspace?.find.isVisible != true)
+            Button("Match Whole Word") { workspace?.find.wholeWord.toggle() }
+                .shortcut(.findToggleWord, in: shortcuts)
+                .disabled(workspace?.find.isVisible != true)
+            Button("Use Regular Expression") { workspace?.find.useRegex.toggle() }
+                .shortcut(.findToggleRegex, in: shortcuts)
                 .disabled(workspace?.find.isVisible != true)
             Button("Replace…") { workspace?.showFind(replace: true) }
-                .keyboardShortcut("f", modifiers: [.command, .option])
+                .shortcut(.replace, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Toggle Code / Preview") { workspace?.togglePreview() }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .shortcut(.toggleCodePreview, in: shortcuts)
                 .disabled(workspace?.activeDocument?.isPreviewable != true)
             Button("Find in Files") { workspace?.showSearch() }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .shortcut(.findInFiles, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
             Button("Replace in Files") { workspace?.showSearch(replace: true) }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .shortcut(.replaceInFiles, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
             Button("Filter Files in Explorer") { workspace?.focusFileSearch() }
-                .keyboardShortcut("f", modifiers: [.command, .option, .shift])
+                .shortcut(.filterExplorer, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
         }
 
         CommandMenu("Selection") {
             Button("Add Next Occurrence") { workspace?.activeDocument?.editor.addNextOccurrence() }
-                .keyboardShortcut("d")
+                .shortcut(.addNextOccurrence, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Select All Occurrences") { workspace?.activeDocument?.editor.selectAllOccurrences() }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .shortcut(.selectAllOccurrences, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Divider()
             Button("Add Cursor Above") { workspace?.activeDocument?.editor.addCursor(lineOffset: -1) }
-                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .shortcut(.addCursorAbove, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Add Cursor Below") { workspace?.activeDocument?.editor.addCursor(lineOffset: 1) }
-                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .shortcut(.addCursorBelow, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Divider()
             Button("Go to Matching Bracket") { workspace?.activeDocument?.editor.jumpToMatchingBracket() }
-                .keyboardShortcut("\\", modifiers: [.command, .shift])
+                .shortcut(.matchingBracket, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
         }
 
         CommandMenu("Code") {
             Button("Fold") { workspace?.activeDocument?.editor.foldAtCaret() }
-                .keyboardShortcut("[", modifiers: [.command, .option])
+                .shortcut(.fold, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Unfold") { workspace?.activeDocument?.editor.unfoldAtCaret() }
-                .keyboardShortcut("]", modifiers: [.command, .option])
+                .shortcut(.unfold, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Menu("Changes") {
                 Button("Next Change") { workspace?.goToChange(forward: true) }
-                    .keyboardShortcut(Self.functionKey(3), modifiers: .option)
+                    .shortcut(.nextChange, in: shortcuts)
                 Button("Previous Change") { workspace?.goToChange(forward: false) }
-                    .keyboardShortcut(Self.functionKey(3), modifiers: [.option, .shift])
+                    .shortcut(.previousChange, in: shortcuts)
             }
             .disabled(workspace?.activeDocument == nil)
             Menu("Merge Conflicts") {
@@ -121,26 +133,28 @@ struct UlnaCommands: Commands {
             .disabled(workspace?.activeDocument?.editor.conflicts.isEmpty ?? true)
             Divider()
             Button("Fold All") { workspace?.activeDocument?.editor.foldAll() }
+                .shortcut(.foldAll, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Unfold All") { workspace?.activeDocument?.editor.unfoldAll() }
+                .shortcut(.unfoldAll, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button(Preferences.wordWrap ? "Turn Off Word Wrap" : "Turn On Word Wrap") {
                 UserDefaults.standard.set(!Preferences.wordWrap, forKey: Preferences.Key.wordWrap)
             }
-            .keyboardShortcut("z", modifiers: .option)
+            .shortcut(.wordWrap, in: shortcuts)
             Divider()
             Button("Rename Symbol…") { workspace?.renameSymbol() }
-                .keyboardShortcut(Self.functionKey(2), modifiers: [])
+                .shortcut(.renameSymbol, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Quick Fix…") { workspace?.showCodeActions() }
-                .keyboardShortcut(.return, modifiers: .option)
+                .shortcut(.quickFix, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Format Document") { workspace?.formatDocument() }
-                .keyboardShortcut("f", modifiers: [.shift, .option])
+                .shortcut(.formatDocument, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Divider()
             Button("Show Signature Help") { workspace?.showSignatureHelp() }
-                .keyboardShortcut(" ", modifiers: [.control, .shift])
+                .shortcut(.signatureHelp, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
         }
 
@@ -152,14 +166,15 @@ struct UlnaCommands: Commands {
                     NSApp.keyWindow?.performClose(nil)
                 }
             }
-            .keyboardShortcut("w")
+                .shortcut(.closeEditor, in: shortcuts)
             Button("Save") { workspace?.saveActive() }
-                .keyboardShortcut("s")
+                .shortcut(.save, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Save All") { workspace?.saveAll() }
-                .keyboardShortcut("s", modifiers: [.command, .option])
+                .shortcut(.saveAll, in: shortcuts)
                 .disabled(workspace?.hasUnsavedChanges != true)
             Button("Revert File") { workspace?.activeDocument?.reload() }
+                .shortcut(.revertFile, in: shortcuts)
                 .disabled(workspace?.activeDocument?.isDirty != true)
         }
 
@@ -167,29 +182,30 @@ struct UlnaCommands: Commands {
             Button(workspace?.showProblems == true ? "Hide Problems" : "Show Problems") {
                 workspace?.showProblems.toggle()
             }
-            .keyboardShortcut("m", modifiers: [.command, .shift])
+            .shortcut(.toggleProblems, in: shortcuts)
             .disabled(workspace == nil)
         }
 
         CommandMenu("Terminal") {
             Button("New Terminal") { workspace?.terminals.newTerminal(in: workspace?.rootURL) }
-                .keyboardShortcut("`", modifiers: [.control, .shift])
+                .shortcut(.newTerminal, in: shortcuts)
             Button(workspace?.terminals.isVisible == true ? "Hide Terminal" : "Show Terminal") {
                 workspace?.terminals.toggle(in: workspace?.rootURL)
             }
-            .keyboardShortcut("`", modifiers: .control)
+            .shortcut(.toggleTerminal, in: shortcuts)
             Divider()
             Button("Run Selected Text") { workspace?.runSelectedText() }
+                .shortcut(.runSelectedText, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Run File") { workspace?.runActiveFile() }
-                .keyboardShortcut("r")
+                .shortcut(.runFile, in: shortcuts)
                 .disabled(workspace?.canRunActiveFile != true)
             Button("Stop Running") { workspace?.runner.stop() }
-                .keyboardShortcut(".")
+                .shortcut(.stopRunning, in: shortcuts)
                 .disabled(workspace?.runner.phase == .idle || workspace == nil)
             Divider()
             Button("Clear Terminal") { workspace?.terminals.clear() }
-                .keyboardShortcut("k")
+                .shortcut(.clearTerminal, in: shortcuts)
                 .disabled(workspace?.terminals.active == nil)
             Button("Kill Terminal") { workspace?.terminals.kill() }
                 .disabled(workspace?.terminals.active == nil)
@@ -200,23 +216,26 @@ struct UlnaCommands: Commands {
 
         CommandMenu("Source Control") {
             Button("Show Explorer") { workspace?.sidebarMode = .files }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .shortcut(.showExplorer, in: shortcuts)
                 .disabled(workspace == nil)
             Button("Show Source Control") { workspace?.sidebarMode = .git }
-                .keyboardShortcut("g", modifiers: [.control, .shift])
+                .shortcut(.showSourceControl, in: shortcuts)
                 .disabled(workspace == nil)
             Button("Show Extensions") { workspace?.sidebarMode = .extensions }
-                .keyboardShortcut("x", modifiers: [.command, .shift])
+                .shortcut(.showExtensions, in: shortcuts)
                 .disabled(workspace == nil)
             Button("Show Run and Debug") { workspace?.sidebarMode = .debug }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .shortcut(.showDebug, in: shortcuts)
                 .disabled(workspace == nil)
             Divider()
             Button("Fetch") { workspace?.git.fetch() }
+                .shortcut(.gitFetch, in: shortcuts)
                 .disabled(workspace?.git.availability != .ready)
             Button("Pull") { workspace?.git.pull() }
+                .shortcut(.gitPull, in: shortcuts)
                 .disabled(workspace?.git.availability != .ready || workspace?.git.hasUpstream != true)
             Button("Push") { workspace?.git.push() }
+                .shortcut(.gitPush, in: shortcuts)
                 .disabled(workspace?.git.availability != .ready)
             Divider()
             Button("Open from GitHub…") { workspace?.showRepositories = true }
@@ -226,41 +245,42 @@ struct UlnaCommands: Commands {
 
         CommandMenu("Go") {
             Button("Command Palette…") { workspace?.palette = .commands }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .shortcut(.commandPalette, in: shortcuts)
             Button("Go to Line…") { workspace?.palette = .goToLine }
-                .keyboardShortcut("g", modifiers: .control)
+                .shortcut(.goToLine, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Divider()
             Button("Go to Definition") { workspace?.goToDefinition() }
-                .keyboardShortcut(Self.functionKey(12), modifiers: [])
+                .shortcut(.goToDefinition, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Go to Type Definition") { workspace?.goToTypeDefinition() }
+                .shortcut(.goToTypeDefinition, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Go to Implementations") { workspace?.goToImplementation() }
-                .keyboardShortcut(Self.functionKey(12), modifiers: .command)
+                .shortcut(.goToImplementation, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Find All References") { workspace?.findReferences() }
-                .keyboardShortcut(Self.functionKey(12), modifiers: .shift)
+                .shortcut(.findReferences, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Divider()
             Button("Go to Symbol in Editor…") { workspace?.goToSymbolInEditor() }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .shortcut(.symbolInEditor, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Go to Symbol in Workspace…") { workspace?.goToSymbolInWorkspace() }
-                .keyboardShortcut("t")
+                .shortcut(.symbolInWorkspace, in: shortcuts)
                 .disabled(workspace?.rootURL == nil)
             Divider()
             Button("Back") { workspace?.goBack() }
-                .keyboardShortcut("-", modifiers: .control)
+                .shortcut(.navigateBack, in: shortcuts)
                 .disabled(workspace?.navigationBack.isEmpty != false)
             Button("Forward") { workspace?.goForward() }
-                .keyboardShortcut("-", modifiers: [.control, .shift])
+                .shortcut(.navigateForward, in: shortcuts)
                 .disabled(workspace?.navigationForward.isEmpty != false)
             Divider()
             Button("Next Editor") { workspace?.selectAdjacentTab(1) }
-                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .shortcut(.nextEditor, in: shortcuts)
             Button("Previous Editor") { workspace?.selectAdjacentTab(-1) }
-                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .shortcut(.previousEditor, in: shortcuts)
         }
     }
 

@@ -80,8 +80,25 @@ final class UlnaTextView: NSTextView {
     weak var floatingControl: NSView?
 
     private func isOverFloatingControl(_ event: NSEvent) -> Bool {
-        guard let control = floatingControl, let parent = control.superview else { return false }
-        return control.frame.contains(parent.convert(event.locationInWindow, from: nil))
+        if let control = floatingControl, let parent = control.superview,
+           control.frame.contains(parent.convert(event.locationInWindow, from: nil)) { return true }
+        return isCoveredBySwiftUIOverlay(event)
+    }
+
+    /// The find bar and other SwiftUI overlays sit on top of this view, but its tracking areas still see the pointer
+    /// underneath, so the I-beam would show through their buttons. Ask the window what is really under the pointer;
+    /// text fields keep their own I-beam.
+    private func isCoveredBySwiftUIOverlay(_ event: NSEvent) -> Bool {
+        guard let content = window?.contentView, let frame = content.superview else { return false }
+        guard let hit = content.hitTest(frame.convert(event.locationInWindow, from: nil)) else { return false }
+        if hit === self || hit.isDescendant(of: self) { return false }
+        // A field in the overlay (e.g. the find field) wants its own text cursor.
+        var view: NSView? = hit
+        while let current = view {
+            if current is NSTextField || current is NSTextView { return false }
+            view = current.superview
+        }
+        return true
     }
 
     override func cursorUpdate(with event: NSEvent) {

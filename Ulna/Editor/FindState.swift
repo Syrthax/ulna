@@ -25,7 +25,13 @@ final class FindState {
     private(set) var currentIndex = 0
 
     @ObservationIgnored private var ranges: [NSRange] = []
-    @ObservationIgnored private weak var highlighted: EditorController?
+    /// Every editor still wearing our highlights (a tab switch leaves the old one painted until the next search).
+    @ObservationIgnored private var painted: [WeakEditor] = []
+
+    @ObservationIgnored private var editObserver: NSObjectProtocol?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+
+    private struct WeakEditor { weak var editor: EditorController? }
 
     func show(prefill: String? = nil) {
         if let prefill, !prefill.isEmpty, !prefill.contains("\n") { query = prefill }
@@ -78,7 +84,7 @@ final class FindState {
     func step(_ delta: Int, in editor: EditorController?) {
         guard let editor, !ranges.isEmpty else { return }
         // Edits since the last search may have moved things; refresh before stepping.
-        if highlighted !== editor { search(in: editor); return }
+        if !painted.contains(where: { $0.editor === editor }) { search(in: editor); return }
         let next = ((currentIndex - 1 + delta) % ranges.count + ranges.count) % ranges.count
         select(next, in: editor)
     }
@@ -116,28 +122,50 @@ final class FindState {
         let range = ranges[index]
         editor.textView.setSelectedRange(range)
         editor.textView.scrollRangeToVisible(range)
-        editor.textView.showFindIndicator(for: range)
     }
 
     private func paint(editor: EditorController, current: Int) {
-        guard let layout = editor.textView.textLayoutManager else { return }
-        clearHighlights()
-        highlighted = editor
-        for (index, range) in ranges.enumerated() {
-            guard let textRange = editor.textRange(for: range) else { continue }
-            let color = index == current
-                ? NSColor.systemOrange.withAlphaComponent(0.55)
-                : NSColor.systemYellow.withAlphaComponent(0.35)
-            layout.addRenderingAttribute(.backgroundColor, value: color, for: textRange)
+        if !painted.contains(where: { $0.editor === editor }) { clearHighlights() }
+        painted = [WeakEditor(editor: editor)]
+        editor.overlay.findMatches = (ranges, current)
+        observeEdits(in: editor)
+    }
+
+    /// Matches move when the text is edited; re-find (without touching the selection) shortly after typing stops.
+    private func observeEdits(in editor: EditorController) {
+        if let token = editObserver { NotificationCenter.default.removeObserver(token) }
+        editObserver = NotificationCenter.default.addObserver(
+            forName: NSText.didChangeNotification, object: editor.textView, queue: .main
+        ) { [weak self, weak editor] _ in
+            MainActor.assumeIsolated {
+                guard let self, let editor else { return }
+                self.refreshTask?.cancel()
+                self.refreshTask = Task { @MainActor [weak self, weak editor] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled, let self, let editor else { return }
+                    self.refresh(in: editor)
+                }
+            }
         }
     }
 
+    /// Re-runs the search after an edit: new match list and count, caret-relative current match, no selection change.
+    private func refresh(in editor: EditorController) {
+        guard isVisible, !query.isEmpty, let searcher = try? TextSearcher(query: query, options: options) else { return }
+        let text = editor.textView.string as NSString
+        ranges = searcher.matches(in: text, limit: Self.maxMatches).filter { $0.length > 0 }
+        matchCount = ranges.count
+        let caret = editor.textView.selectedRange().location
+        let next = ranges.firstIndex { $0.location >= caret } ?? max(ranges.count - 1, 0)
+        currentIndex = ranges.isEmpty ? 0 : next + 1
+        editor.overlay.findMatches = (ranges, ranges.isEmpty ? nil : next)
+    }
+
     private func clearHighlights() {
-        guard let editor = highlighted, let layout = editor.textView.textLayoutManager else {
-            highlighted = nil
-            return
-        }
-        layout.removeRenderingAttribute(.backgroundColor, for: layout.documentRange)
-        highlighted = nil
+        refreshTask?.cancel()
+        if let token = editObserver { NotificationCenter.default.removeObserver(token) }
+        editObserver = nil
+        for entry in painted { entry.editor?.overlay.findMatches = ([], nil) }
+        painted = []
     }
 }

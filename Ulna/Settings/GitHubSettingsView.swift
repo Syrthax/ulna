@@ -5,11 +5,13 @@ import UlnaCore
 /// The "GitHub" tab: repository card with live stats and links to the project.
 struct GitHubSettingsView: View {
     private let api = GitHubAPI.shared
+    private let account = GitHubAccountModel.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
+                GitHubAccountCard(account: account)
                 repositoryCard
                 SettingsCard(title: "Links") {
                     VStack(spacing: 0) {
@@ -37,6 +39,7 @@ struct GitHubSettingsView: View {
         .scrollIndicators(.never)
         .frame(height: 580)
         .task { await api.loadRepository() }
+        .task { await account.loadDetails() }
     }
 
     private var repositoryCard: some View {

@@ -17,7 +17,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **GitHub**: sign in once through the GitHub CLI (`gh`) login, so Ulna never stores a token. Your name and avatar sit at the bottom of the sidebar. *Open from GitHub* lists your repositories (private and organisation ones too): a repo you already have on this Mac opens in place, any other is cloned, then opened. Fully usable signed out.
 - **Extension host**: installed extensions run in a Node.js process (see [Extensions](#extensions)).
 - **Run & Debug** sidebar: run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
-- **Integrated terminal** (SwiftTerm), command palette (⇧⌘P), go to file (⌘P) and go to line (⌃G).
+- **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements
 

@@ -171,9 +171,6 @@ struct WorkspaceWindow: View {
                     }
                     .overlay(alignment: .bottom) { StatusBar(document: document, workspace: workspace) }
                         .id(document.id)
-                        .overlay(alignment: .topTrailing) {
-                            if workspace.find.isVisible, document.viewMode == .code { FindBar(workspace: workspace) }
-                        }
                 } else {
                     EmptyEditorView()
                 }
@@ -198,11 +195,8 @@ struct WorkspaceWindow: View {
             RunButton(workspace: workspace)
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("Go to File", systemImage: "magnifyingglass") { workspace.palette = .files }
-                .help("Go to File (⌘P)")
-            Button("Command Palette", systemImage: "command") { workspace.palette = .commands }
-                .help("Show All Commands (⇧⌘P)")
+        ToolbarItem(placement: .primaryAction) {
+            FindToolbarItem(workspace: workspace)
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
@@ -318,3 +312,19 @@ private struct TrashConfirmation: ViewModifier {
     }
 }
 
+
+
+/// The toolbar's magnifier, which expands in place into the find field. Its own view so it observes the find state.
+private struct FindToolbarItem: View {
+    let workspace: WorkspaceModel
+
+    var body: some View {
+        if workspace.find.isVisible, workspace.activeDocument?.viewMode == .code {
+            FindBar(workspace: workspace)
+        } else {
+            Button("Find in File", systemImage: "magnifyingglass") { workspace.showFind() }
+                .help("Find in File (\(ShortcutStore.display(.findInFile)))")
+                .disabled(workspace.activeDocument == nil)
+        }
+    }
+}

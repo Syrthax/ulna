@@ -7,6 +7,8 @@ import UlnaLSP
 final class DiagnosticOverlayView: NSView {
     weak var controller: EditorController?
     var diagnostics: [Diagnostic] = [] { didSet { needsDisplay = true } }
+    /// Find-in-file matches, drawn here rather than as text attributes: attributes go stale under edits in TextKit 2.
+    var findMatches: (ranges: [NSRange], current: Int?) = ([], nil) { didSet { needsDisplay = true } }
     /// The bracket pair at the caret, and every selection when there is more than one (extra cursors).
     private var bracketRanges: [NSRange] = []
     private var multiSelections: [NSRange] = []
@@ -49,6 +51,7 @@ final class DiagnosticOverlayView: NSView {
         let visible = dirtyRect.intersection(bounds)
         drawConflicts(controller, layoutManager, origin: origin, visible: visible)
         drawReview(controller, layoutManager, origin: origin, visible: visible)
+        drawFindMatches(controller, layoutManager, origin: origin, visible: visible)
         drawSelections(controller, layoutManager, origin: origin, visible: visible)
         drawBrackets(controller, layoutManager, origin: origin, visible: visible)
         drawFoldMarkers(controller, layoutManager, origin: origin, visible: visible)
@@ -66,6 +69,20 @@ final class DiagnosticOverlayView: NSView {
                 guard rect.width > 0, rect.intersects(visible.insetBy(dx: 0, dy: -4)) else { return true }
                 Self.squiggle(from: rect.minX, to: rect.maxX, y: rect.minY + max(baseline, rect.height - 3) + 2)
                 return true
+            }
+        }
+    }
+
+    // MARK: - Find
+
+    private func drawFindMatches(_ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint, visible: NSRect) {
+        guard !findMatches.ranges.isEmpty else { return }
+        let length = (controller.textView.string as NSString).length
+        for (index, range) in findMatches.ranges.enumerated() where NSMaxRange(range) <= length {
+            let isCurrent = index == findMatches.current
+            (isCurrent ? NSColor.systemOrange.withAlphaComponent(0.5) : NSColor.systemYellow.withAlphaComponent(0.35)).setFill()
+            for rect in rects(for: range, controller, layout, origin: origin) where rect.intersects(visible) {
+                NSBezierPath(roundedRect: rect.insetBy(dx: -0.5, dy: 1), xRadius: 2, yRadius: 2).fill()
             }
         }
     }

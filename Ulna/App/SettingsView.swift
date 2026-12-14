@@ -10,6 +10,7 @@ struct SettingsView: View {
             Tab("Editor", systemImage: "character.cursor.ibeam") { EditorSettings() }
             Tab("Terminal", systemImage: "terminal") { TerminalSettings() }
             Tab("Run", systemImage: "play.circle") { RunSettings() }
+            Tab("Keyboard", systemImage: "keyboard") { KeyboardSettingsView() }
             Tab("Updates", systemImage: "arrow.triangle.2.circlepath") { UpdatesSettingsView() }
             Tab("GitHub", systemImage: "chevron.left.forwardslash.chevron.right") { GitHubSettingsView() }
         }
