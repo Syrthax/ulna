@@ -82,6 +82,7 @@ enum PaletteCommands {
                 PaletteCommand(id: "lang.rename", title: "Rename Symbol", symbol: "pencil", shortcut: ShortcutStore.display(.renameSymbol)),
                 PaletteCommand(id: "lang.format", title: "Format Document", symbol: "text.alignleft", shortcut: ShortcutStore.display(.formatDocument)),
                 PaletteCommand(id: "lang.codeActions", title: "Quick Fix…", symbol: "lightbulb", shortcut: ShortcutStore.display(.quickFix)),
+                PaletteCommand(id: "lang.fixAI", title: "Fix Errors with AI", symbol: "sparkles", shortcut: ShortcutStore.display(.fixWithAI)),
                 PaletteCommand(id: "lang.signature", title: "Show Signature Help", symbol: "curlybraces", shortcut: ShortcutStore.display(.signatureHelp)),
                 PaletteCommand(id: "lang.symbols", title: "Go to Symbol in Editor…", symbol: "number", shortcut: ShortcutStore.display(.symbolInEditor)),
                 PaletteCommand(id: "lang.back", title: "Go Back", symbol: "chevron.left", shortcut: ShortcutStore.display(.navigateBack)),
@@ -129,6 +130,7 @@ enum PaletteCommands {
         case "fold.all": workspace.activeDocument?.editor.foldAll()
         case "fold.unfoldAll": workspace.activeDocument?.editor.unfoldAll()
         case "view.wordWrap": UserDefaults.standard.set(!Preferences.wordWrap, forKey: Preferences.Key.wordWrap)
+        case "lang.fixAI": Task { await IDEBridge.shared.fixActiveErrors(in: workspace) }
         case "lang.definition": workspace.goToDefinition()
         case "lang.typeDefinition": workspace.goToTypeDefinition()
         case "lang.implementation": workspace.goToImplementation()

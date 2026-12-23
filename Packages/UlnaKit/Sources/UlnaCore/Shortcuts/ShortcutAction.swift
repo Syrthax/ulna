@@ -10,7 +10,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
     // Selection
     case addNextOccurrence, selectAllOccurrences, addCursorAbove, addCursorBelow, matchingBracket
     // Code
-    case fold, unfold, foldAll, unfoldAll, nextChange, previousChange, wordWrap, renameSymbol, quickFix, formatDocument, signatureHelp
+    case fold, unfold, foldAll, unfoldAll, nextChange, previousChange, wordWrap, renameSymbol, quickFix, fixWithAI, formatDocument, signatureHelp
     // Views
     case toggleProblems, showExplorer, showSourceControl, showExtensions, showDebug
     // Terminal & Run
@@ -34,7 +34,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .findInFile, .findNext, .findPrevious, .replace, .replaceAll, .findToggleCase, .findToggleWord, .findToggleRegex,
              .toggleCodePreview, .findInFiles, .replaceInFiles, .filterExplorer: .find
         case .addNextOccurrence, .selectAllOccurrences, .addCursorAbove, .addCursorBelow, .matchingBracket: .selection
-        case .fold, .unfold, .foldAll, .unfoldAll, .nextChange, .previousChange, .wordWrap, .renameSymbol, .quickFix,
+        case .fold, .unfold, .foldAll, .unfoldAll, .nextChange, .previousChange, .wordWrap, .renameSymbol, .quickFix, .fixWithAI,
              .formatDocument, .signatureHelp: .code
         case .toggleProblems, .showExplorer, .showSourceControl, .showExtensions, .showDebug: .views
         case .newTerminal, .toggleTerminal, .runFile, .runSelectedText, .stopRunning, .clearTerminal: .terminal
@@ -80,6 +80,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .wordWrap: "Toggle Word Wrap"
         case .renameSymbol: "Rename Symbol…"
         case .quickFix: "Quick Fix…"
+        case .fixWithAI: "Fix Errors with AI"
         case .formatDocument: "Format Document"
         case .signatureHelp: "Show Signature Help"
         case .toggleProblems: "Show / Hide Problems"
@@ -145,6 +146,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .wordWrap: return KeyShortcut("z", opt)
         case .renameSymbol: return KeyShortcut("f2")
         case .quickFix: return KeyShortcut("return", opt)
+        case .fixWithAI: return KeyShortcut("e", [cmd, opt])
         case .formatDocument: return KeyShortcut("f", [shf, opt])
         case .signatureHelp: return KeyShortcut("space", [ctl, shf])
         case .toggleProblems: return KeyShortcut("m", [cmd, shf])

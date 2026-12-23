@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 import UlnaCore
 
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
 /// Settings window (⌘,). Every change applies immediately, including to files and terminals already open.
 struct SettingsView: View {
     var body: some View {
@@ -11,11 +15,12 @@ struct SettingsView: View {
             Tab("Terminal", systemImage: "terminal") { TerminalSettings() }
             Tab("Run", systemImage: "play.circle") { RunSettings() }
             Tab("Keyboard", systemImage: "keyboard") { KeyboardSettingsView() }
+            Tab("Intelligence", systemImage: "sparkles") { IntelligenceSettingsView() }
             Tab("Updates", systemImage: "arrow.triangle.2.circlepath") { UpdatesSettingsView() }
             Tab("GitHub", systemImage: "chevron.left.forwardslash.chevron.right") { GitHubSettingsView() }
         }
         .scenePadding()
-        .frame(width: 560)
+        .frame(width: 650)
     }
 }
 
@@ -279,5 +284,104 @@ extension Color {
         self.init(
             red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255
         )
+    }
+}
+
+// MARK: - Intelligence
+
+private struct IntelligenceSettingsView: View {
+    @AppStorage(Key.aiProvider) private var providerRaw = CodingAgentProviderKind.appleFoundationModel.rawValue
+    @State private var model = ""
+    @State private var endpoint = ""
+    @State private var apiKey = ""
+
+    private var provider: CodingAgentProviderKind {
+        CodingAgentProviderKind(rawValue: providerRaw) ?? .appleFoundationModel
+    }
+
+    var body: some View {
+        Form {
+            Section("Siri & Coding Agent Routing") {
+                Picker("Provider", selection: $providerRaw) {
+                    ForEach(CodingAgentProviderKind.allCases) { kind in
+                        Text(kind.displayName).tag(kind.rawValue)
+                    }
+                }
+                if provider == .appleFoundationModel {
+                    LabeledContent("On-Device Model") {
+                        appleIntelligenceStatus
+                    }
+                } else {
+                    TextField("Model", text: $model, prompt: Text(provider.defaultModel))
+                    TextField("Endpoint", text: $endpoint, prompt: Text(provider.defaultEndpoint))
+                    if provider.requiresAPIKey {
+                        SecureField("API Key", text: $apiKey, prompt: Text("Required for \(provider.displayName)"))
+                    }
+                }
+            }
+            Section {
+                Text("Ask Siri “Vibe code in Ulna”, “Fix errors in Ulna”, “Explain this code in Ulna”, or “Run workspace task in Ulna”.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Open Shortcuts") {
+                        let url = URL(fileURLWithPath: "/System/Applications/Shortcuts.app")
+                        NSWorkspace.shared.open(url)
+                    }
+                    .ulnaHoverLift()
+                }
+            } header: {
+                Text("Siri & Shortcuts")
+            } footer: {
+                if provider == .appleFoundationModel {
+                    Text("Uses Apple's on-device Foundation Models when Apple Intelligence is enabled on this Mac.")
+                } else {
+                    Text("Requests include your active file context, selection, symbols, and diagnostics.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(height: 340)
+        .onAppear(perform: load)
+        .onChange(of: providerRaw) { _, _ in load() }
+        .onChange(of: model) { _, value in Preferences.store.set(value, forKey: Key.aiModelPrefix + providerRaw) }
+        .onChange(of: endpoint) { _, value in Preferences.store.set(value, forKey: Key.aiEndpointPrefix + providerRaw) }
+        .onChange(of: apiKey) { _, value in AIKeychain.write(value, account: providerRaw) }
+    }
+
+    /// Each provider keeps its own model, endpoint and key, so switching never sends one vendor's key or model name to another.
+    private func load() {
+        model = Preferences.aiModel(for: providerRaw)
+        endpoint = Preferences.aiEndpoint(for: providerRaw)
+        apiKey = Preferences.aiAPIKey(for: providerRaw)
+    }
+
+    @ViewBuilder
+    private var appleIntelligenceStatus: some View {
+        #if canImport(FoundationModels)
+        switch SystemLanguageModel.default.availability {
+        case .available:
+            Label("Available", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        case .unavailable(let reason):
+            switch reason {
+            case .appleIntelligenceNotEnabled:
+                Label("Turn on Apple Intelligence in System Settings", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            case .deviceNotEligible:
+                Label("Mac not eligible (use an external provider)", systemImage: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            case .modelNotReady:
+                Label("Model downloading or preparing…", systemImage: "arrow.down.circle")
+                    .foregroundStyle(.secondary)
+            @unknown default:
+                Label("Unavailable", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        #else
+        Label("Unavailable in this SDK", systemImage: "xmark.circle")
+            .foregroundStyle(.secondary)
+        #endif
     }
 }

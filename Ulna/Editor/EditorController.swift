@@ -16,6 +16,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     /// Called after every user edit (the text has already changed).
     var onTextChange: (() -> Void)?
     var onSelectionChange: ((TextPosition) -> Void)?
+    var onSelectionSpanChange: ((TextSpan) -> Void)?
 
     private(set) lazy var completion = CompletionController(editor: self)
     /// Hover information and signature help.
@@ -365,11 +366,14 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        let position = lineIndex.position(at: textView.selectedRange().location)
+        let selected = textView.selectedRange()
+        let position = lineIndex.position(at: selected.location)
+        let span = lineIndex.textSpan(of: selected)
         ruler.needsDisplay = true
         revealSelectionInFolds()
         updateSelectionDecorations()
         onSelectionChange?(position)
+        onSelectionSpanChange?(span)
         if !textView.isTyping { completion.selectionDidChange() }
         intelligence.selectionDidChange()
     }

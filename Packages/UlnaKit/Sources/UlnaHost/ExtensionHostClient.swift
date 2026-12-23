@@ -2,6 +2,22 @@ import Foundation
 import UlnaCore
 import UlnaLSP
 
+public struct HostEditorContext: Sendable, Hashable {
+    public struct ActiveFile: Sendable, Hashable {
+        public var uri: String
+        public var languageID: String
+        public var version: Int
+        public var text: String
+        public var selection: TextSpan?
+        public var selectedText: String
+        public var diagnostics: [Diagnostic]
+    }
+
+    public var workspaceRoot: String?
+    public var activeFile: ActiveFile?
+    public var openFileURIs: [String]
+}
+
 public struct HostConfiguration: Sendable {
     public var nodeURL: URL
     public var scriptURL: URL
@@ -88,6 +104,9 @@ public actor ExtensionHostClient {
     private var stopped = false
     private var openDocuments: [String: DocumentState] = [:]
     private var settings: [String: JSONValue]
+    /// The login-shell environment, resolved on first launch and reused by restarts. Launched from Finder the app's own
+    /// PATH lacks Homebrew, cargo, go etc., so extensions (Go, Python, rust-analyzer, ESLint…) could not find their tools.
+    private var environment: [String: String]?
 
     private struct DocumentState {
         var languageId: String
@@ -127,9 +146,11 @@ public actor ExtensionHostClient {
         generation += 1
         let current = generation
         continuation.yield(.state(.starting))
+        if environment == nil { environment = await ShellEnvironment.resolve() }
+        guard current == generation, !stopped else { return }
         let transport = ProcessTransport(
             name: "extension-host", executable: configuration.nodeURL, arguments: [configuration.scriptURL.path],
-            environment: ProcessInfo.processInfo.environment, directory: configuration.workspaceFolder
+            environment: environment ?? ProcessInfo.processInfo.environment, directory: configuration.workspaceFolder
         )
         do { try transport.start() } catch {
             continuation.yield(.state(.failed("Could not start Node.js: \(error)")))
@@ -326,6 +347,57 @@ public actor ExtensionHostClient {
     public func call(_ method: String, _ params: JSONValue, timeout: Duration = .seconds(30)) async -> JSONValue? {
         guard let connection else { return nil }
         return try? await connection.request(method, params: params, timeout: timeout)
+    }
+
+    /// Queries active editor content, selection range, and host diagnostics via the extension host bridge.
+    public func bridgeContext() async -> HostEditorContext? {
+        guard let reply = await call("bridge/getContext", [:], timeout: .seconds(5)) else { return nil }
+        let active: HostEditorContext.ActiveFile? = if let raw = reply["activeFile"], !raw.isNull, let uri = raw["uri"]?.string {
+            HostEditorContext.ActiveFile(
+                uri: uri,
+                languageID: raw["languageId"]?.string ?? "plaintext",
+                version: raw["version"]?.int ?? 1,
+                text: raw["text"]?.string ?? "",
+                selection: TextSpan(json: raw["selection"]),
+                selectedText: raw["selectedText"]?.string ?? "",
+                diagnostics: (raw["diagnostics"]?.array ?? []).compactMap { Diagnostic(json: $0) }
+            )
+        } else {
+            nil
+        }
+        let openURIs = (reply["openFiles"]?.array ?? []).compactMap { $0["uri"]?.string }
+        return HostEditorContext(workspaceRoot: reply["workspaceRoot"]?.string, activeFile: active, openFileURIs: openURIs)
+    }
+
+    /// Queries host diagnostics for `uri` (or all files when nil) via `vscode.languages.getDiagnostics`.
+    public func bridgeDiagnostics(uri: String? = nil) async -> [String: [Diagnostic]] {
+        let params: JSONValue = uri.map { ["uri": .string($0)] } ?? [:]
+        guard let reply = await call("bridge/getDiagnostics", params, timeout: .seconds(5)) else { return [:] }
+        if let uri, let list = reply["diagnostics"]?.array {
+            return [uri: list.compactMap { Diagnostic(json: $0) }]
+        }
+        var result: [String: [Diagnostic]] = [:]
+        for entry in reply["entries"]?.array ?? [] {
+            guard let fileURI = entry["uri"]?.string else { continue }
+            result[fileURI] = (entry["diagnostics"]?.array ?? []).compactMap { Diagnostic(json: $0) }
+        }
+        return result
+    }
+
+    /// Routes a `WorkspaceEdit` through `vscode.workspace.applyEdit` inside the extension host.
+    public func applyWorkspaceEdit(_ edit: WorkspaceEdit) async -> Bool {
+        guard !edit.isEmpty else { return true }
+        let changes: [JSONValue] = edit.order.compactMap { url in
+            guard let edits = edit.changes[url], !edits.isEmpty else { return nil }
+            let encoded = edits.map { item -> JSONValue in
+                ["range": item.range.json, "newText": .string(item.newText)]
+            }
+            return ["uri": .string(url.absoluteString), "edits": .array(encoded)]
+        }
+        guard let reply = await call("bridge/applyWorkspaceEdit", ["changes": .array(changes)], timeout: .seconds(15)) else {
+            return false
+        }
+        return reply["applied"]?.bool ?? false
     }
 }
 

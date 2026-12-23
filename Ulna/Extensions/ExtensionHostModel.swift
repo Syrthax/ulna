@@ -64,6 +64,8 @@ final class ExtensionHostModel {
     @ObservationIgnored private var settings: [String: JSONValue] = [:]
     @ObservationIgnored private var openDocuments: [String: (language: String, version: Int, text: String)] = [:]
     @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private var preferenceObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var appSettings: [String: JSONValue] = ExtensionHostModel.currentAppSettings()
     @ObservationIgnored private let maxLogLines = 2000
     @ObservationIgnored private var changeTasks: [String: PendingChange] = [:]
     @ObservationIgnored private let logFile = HostLogFile()
@@ -72,6 +74,46 @@ final class ExtensionHostModel {
         observer = NotificationCenter.default.addObserver(forName: .ulnaExtensionsChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart() }
         }
+        // Preference and appearance changes reach running extensions as a configuration change, as in VS Code.
+        let push: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.pushAppSettings() } }
+        preferenceObservers = [
+            NotificationCenter.default.addObserver(forName: PreferencesObserver.didChange, object: nil, queue: .main, using: push),
+            DistributedNotificationCenter.default().addObserver(forName: .init("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main, using: push),
+        ]
+    }
+
+    /// Ulna's preferences under the VS Code setting names extensions read: Prettier and EditorConfig read
+    /// editor.tabSize/insertSpaces, theme-aware extensions read workbench.colorTheme (the host derives
+    /// window.activeColorTheme from it). A value an extension wrote itself wins over these.
+    static func currentAppSettings() -> [String: JSONValue] {
+        let dark = switch Preferences.appearance {
+        case .dark: true
+        case .light: false
+        case .system: UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        }
+        var values: [String: JSONValue] = [
+            "editor.tabSize": .int(Preferences.tabSize),
+            "editor.insertSpaces": .bool(Preferences.insertSpaces),
+            "editor.fontSize": .number(Preferences.fontSize),
+            "editor.wordWrap": .string(Preferences.wordWrap ? "on" : "off"),
+            "editor.lineNumbers": .string(Preferences.lineNumbers ? "on" : "off"),
+            "editor.formatOnSave": .bool(Preferences.formatOnSave),
+            "terminal.integrated.fontSize": .number(Preferences.terminalFontSize),
+            "workbench.colorTheme": .string(dark ? "Default Dark Modern" : "Default Light Modern"),
+        ]
+        if !Preferences.fontName.isEmpty { values["editor.fontFamily"] = .string(Preferences.fontName) }
+        return values
+    }
+
+    private var hostSettings: [String: JSONValue] { appSettings.merging(settings) { _, written in written } }
+
+    private func pushAppSettings() {
+        let current = Self.currentAppSettings()
+        guard current != appSettings else { return }
+        appSettings = current
+        guard let client else { return }
+        let all = hostSettings
+        Task { await client.updateSettings(all) }
     }
 
     var prompt: HostPrompt? { prompts.first }
@@ -141,7 +183,7 @@ final class ExtensionHostModel {
                 configuration: HostConfiguration(
                     nodeURL: node, scriptURL: script, extensionsRoot: store.root,
                     dataRoot: store.root.deletingLastPathComponent().appendingPathComponent("extension-data"),
-                    workspaceFolder: root, settings: self.settings
+                    workspaceFolder: root, settings: self.hostSettings
                 ),
                 requestHandler: { [weak self] method, params in
                     guard let self else { return .failure(.cancelled) }
@@ -523,11 +565,58 @@ final class ExtensionHostModel {
 
     // MARK: - Editor
 
-    /// Tells extensions which file is focused and where its caret is.
+    /// Tells extensions which file is focused and where its caret/selection is.
     func editorState(_ document: EditorDocument?) {
         guard let document else { send("editor/state", [:]); return }
-        let position: JSONValue = ["line": .int(document.cursor.line), "character": .int(document.cursor.character)]
-        send("editor/state", ["uri": .string(uri(document)), "selections": [["anchor": position, "active": position]]])
+        let span: TextSpan
+        if document.hasEditor {
+            let selection = document.editor.textView.selectedRange()
+            span = document.editor.lineIndex.textSpan(of: selection)
+        } else {
+            span = TextSpan(start: document.cursor, end: document.cursor)
+        }
+        let anchor: JSONValue = ["line": .int(span.start.line), "character": .int(span.start.character)]
+        let active: JSONValue = ["line": .int(span.end.line), "character": .int(span.end.character)]
+        send("editor/state", ["uri": .string(uri(document)), "selections": [["anchor": anchor, "active": active]]])
+    }
+
+    /// Queries the extension host's `bridge/getContext` endpoint (returns nil if the host isn't running).
+    func bridgeContext() async -> HostEditorContext? {
+        guard let client, state == .running else { return nil }
+        return await client.bridgeContext()
+    }
+
+    /// Queries the extension host's `vscode.languages.getDiagnostics` endpoint.
+    func bridgeDiagnostics(for url: URL? = nil) async -> [URL: [Diagnostic]] {
+        guard let client, state == .running else {
+            if let url { return [url.standardizedFileURL: diagnostics(for: url)] }
+            return allDiagnostics
+        }
+        let raw = await client.bridgeDiagnostics(uri: url?.standardizedFileURL.absoluteString)
+        var result: [URL: [Diagnostic]] = [:]
+        for (uriString, list) in raw {
+            if let parsed = URL(string: uriString)?.standardizedFileURL {
+                result[parsed] = list
+            }
+        }
+        return result
+    }
+
+    /// Applies a `WorkspaceEdit` through `vscode.workspace.applyEdit` when the host is running,
+    /// otherwise directly through the local `applyEdits` callback.
+    @discardableResult
+    func applyWorkspaceEdit(_ edit: WorkspaceEdit) async -> Bool {
+        if let client, state == .running {
+            return await client.applyWorkspaceEdit(edit)
+        }
+        guard let applyEdits else { return false }
+        var allOK = true
+        for url in edit.order {
+            guard let edits = edit.changes[url], !edits.isEmpty else { continue }
+            let mapped = edits.map { (range: $0.range, text: $0.newText) }
+            allOK = applyEdits(url, mapped) && allOK
+        }
+        return allOK
     }
 
     private func applyEditorEdits(_ params: JSONValue) -> Bool {

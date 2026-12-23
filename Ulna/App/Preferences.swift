@@ -24,6 +24,10 @@ enum Preferences {
         static let clearBeforeRun = "run.clearTerminal"
         static let errorNotifications = "run.errorNotifications"
         static let notificationSeconds = "run.notificationSeconds"
+        static let aiProvider = "ai.provider"
+        /// Per-provider settings are stored under `ai.model.<provider>` / `ai.endpoint.<provider>`; keys live in the Keychain.
+        static let aiModelPrefix = "ai.model."
+        static let aiEndpointPrefix = "ai.endpoint."
     }
 
     enum Appearance: String, CaseIterable, Identifiable {
@@ -57,12 +61,13 @@ enum Preferences {
         Key.clearBeforeRun: false,
         Key.errorNotifications: true,
         Key.notificationSeconds: 8.0,
+        Key.aiProvider: "appleFoundationModel",
     ] }
 
     static let fontSizes: ClosedRange<Double> = 9...32
     static let notificationRange: ClosedRange<Double> = 3...30
 
-    private static var store: UserDefaults { .standard }
+    static var store: UserDefaults { .standard }
 
     static func register() { store.register(defaults: defaults) }
 
@@ -87,6 +92,10 @@ enum Preferences {
     static var notificationSeconds: Double {
         clamp(store.double(forKey: Key.notificationSeconds), notificationRange, fallback: 8)
     }
+    static var aiProvider: String { store.string(forKey: Key.aiProvider) ?? "appleFoundationModel" }
+    static func aiModel(for provider: String) -> String { store.string(forKey: Key.aiModelPrefix + provider) ?? "" }
+    static func aiEndpoint(for provider: String) -> String { store.string(forKey: Key.aiEndpointPrefix + provider) ?? "" }
+    static func aiAPIKey(for provider: String) -> String { AIKeychain.read(account: provider) ?? "" }
 
     /// The editor font: the chosen family if it's installed, else SF Mono.
     static func editorFont(size: Double = fontSize) -> NSFont {

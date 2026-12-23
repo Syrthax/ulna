@@ -11,6 +11,7 @@ final class EditorDocument: Identifiable {
     let language: LanguageID
     private(set) var isDirty = false
     var cursor = TextPosition(line: 0, character: 0)
+    var selectionSpan = TextSpan(start: TextPosition(line: 0, character: 0), end: TextPosition(line: 0, character: 0))
     /// Code or rendered preview (Markdown and SVG only).
     var viewMode = DocumentViewMode.code
     private(set) var lineEnding: LineEnding
@@ -48,6 +49,7 @@ final class EditorDocument: Identifiable {
         controller.document = self
         controller.onTextChange = { [weak self] in self?.didEdit() }
         controller.onSelectionChange = { [weak self] position in self?.cursor = position }
+        controller.onSelectionSpanChange = { [weak self] span in self?.selectionSpan = span }
         controller.completion.languageService = { [weak self] in self?.languageProvider?() }
         editorStorage = controller
         if let view = pendingView {

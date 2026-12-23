@@ -18,5 +18,11 @@
     <true/>
     <key>SUAutomaticallyUpdate</key>
     <true/>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>dev.ulna.Ulna.editing</string>
+    </array>
+    <key>NSSiriUsageDescription</key>
+    <string>Ulna uses Siri and Apple Intelligence to inspect your active file, selection, and compiler diagnostics so you can edit, fix, explain, and run code by voice.</string>
 </dict>
 </plist>

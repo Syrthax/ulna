@@ -10,6 +10,44 @@ const crypto = require('crypto');
 const Module = require('module');
 const { pathToFileURL, fileURLToPath } = require('url');
 
+// ---------------------------------------------------------------- Node compatibility
+// VS Code runs extensions on Electron's Node (20/22). Ulna bundles a newer Node that removed APIs old npm packages
+// inside extension bundles still call at load time (e.g. buffer-equal-constant-time reads SlowBuffer.prototype), so
+// put them back with their Node 22 behaviour. Only fills gaps: anything the runtime still has is left alone.
+(function restoreRemovedNodeApis() {
+  const util = require('util');
+  const legacyUtil = {
+    isBoolean: (v) => typeof v === 'boolean', isBuffer: (v) => Buffer.isBuffer(v), isDate: (v) => util.types.isDate(v),
+    isError: (v) => util.types.isNativeError(v) || v instanceof Error, isFunction: (v) => typeof v === 'function', isNull: (v) => v === null,
+    isNullOrUndefined: (v) => v == null, isNumber: (v) => typeof v === 'number', isObject: (v) => v !== null && typeof v === 'object',
+    isPrimitive: (v) => v === null || (typeof v !== 'object' && typeof v !== 'function'), isRegExp: (v) => util.types.isRegExp(v),
+    isString: (v) => typeof v === 'string', isSymbol: (v) => typeof v === 'symbol', isUndefined: (v) => v === undefined, isArray: Array.isArray,
+    _extend: (target, source) => { if (source && typeof source === 'object') for (const k of Object.keys(source)) target[k] = source[k]; return target; },
+    log: (...args) => { const d = new Date(); const pad = (n) => String(n).padStart(2, '0'); console.log('%s - %s', `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`, util.format(...args)); },
+  };
+  for (const [name, fn] of Object.entries(legacyUtil)) if (typeof util[name] !== 'function') { try { util[name] = fn; } catch (_) { /* frozen */ } }
+  const buffer = require('buffer');
+  if (typeof buffer.SlowBuffer !== 'function') {
+    function SlowBuffer(size) { return Buffer.allocUnsafeSlow(size); }
+    Object.setPrototypeOf(SlowBuffer.prototype, Uint8Array.prototype); Object.setPrototypeOf(SlowBuffer, Uint8Array);
+    try { buffer.SlowBuffer = SlowBuffer; } catch (_) { /* frozen */ }
+  }
+  for (const name of ['F_OK', 'R_OK', 'W_OK', 'X_OK']) if (fs[name] === undefined && fs.constants[name] !== undefined) { try { fs[name] = fs.constants[name]; } catch (_) { /* frozen */ } }
+  // createCipher/createDecipher derive key and IV from a password with OpenSSL's EVP_BytesToKey (MD5, one round, no salt).
+  if (typeof crypto.createCipher !== 'function') {
+    const derive = (algorithm, password) => {
+      const info = crypto.getCipherInfo(algorithm); if (!info) throw new Error(`Unknown cipher: ${algorithm}`);
+      const secret = Buffer.from(password); const want = info.keyLength + (info.ivLength || 0); let out = Buffer.alloc(0); let prev = Buffer.alloc(0);
+      while (out.length < want) { prev = crypto.createHash('md5').update(Buffer.concat([prev, secret])).digest(); out = Buffer.concat([out, prev]); }
+      return [out.subarray(0, info.keyLength), info.ivLength ? out.subarray(info.keyLength, want) : null];
+    };
+    try {
+      crypto.createCipher = (algorithm, password, options) => crypto.createCipheriv(algorithm, ...derive(algorithm, password), options);
+      crypto.createDecipher = (algorithm, password, options) => crypto.createDecipheriv(algorithm, ...derive(algorithm, password), options);
+    } catch (_) { /* frozen */ }
+  }
+})();
+
 // ---------------------------------------------------------------- transport
 const rawWrite = process.stdout.write.bind(process.stdout);
 let pendingId = 1;
@@ -209,8 +247,19 @@ class CodeAction { constructor(title, kind) { this.title = title; this.kind = ki
 class DocumentLink { constructor(range, target) { this.range = range; this.target = target; } }
 class SymbolInformation { constructor(name, kind, container, location) { this.name = name; this.kind = kind; this.containerName = container; this.location = location; } }
 class FileSystemError extends Error {
-  static FileNotFound(m) { const e = new FileSystemError(String(m)); e.code = 'FileNotFound'; return e; } static FileExists(m) { const e = new FileSystemError(String(m)); e.code = 'FileExists'; return e; }
-  static NoPermissions(m) { const e = new FileSystemError(String(m)); e.code = 'NoPermissions'; return e; } static Unavailable(m) { const e = new FileSystemError(String(m)); e.code = 'Unavailable'; return e; }
+  constructor(uriOrMessage, code = 'Unknown') {
+    super(uriOrMessage && uriOrMessage.scheme ? uriOrMessage.toString() : String(uriOrMessage ?? 'Unknown error'));
+    this.name = code === 'Unknown' ? 'FileSystemError' : `${code} (FileSystemError)`; this.code = code;
+  }
+  static FileNotFound(m) { return new FileSystemError(m, 'FileNotFound'); } static FileExists(m) { return new FileSystemError(m, 'FileExists'); }
+  static FileNotADirectory(m) { return new FileSystemError(m, 'FileNotADirectory'); } static FileIsADirectory(m) { return new FileSystemError(m, 'FileIsADirectory'); }
+  static NoPermissions(m) { return new FileSystemError(m, 'NoPermissions'); } static Unavailable(m) { return new FileSystemError(m, 'Unavailable'); }
+  // Node's errno codes mapped onto what VS Code's file service throws, so `err.code === 'FileNotFound'` checks work.
+  static fromNode(error, uri) {
+    const map = { ENOENT: 'FileNotFound', EEXIST: 'FileExists', ENOTDIR: 'FileNotADirectory', EISDIR: 'FileIsADirectory', EACCES: 'NoPermissions', EPERM: 'NoPermissions' };
+    const code = error && map[error.code];
+    return code ? new FileSystemError(uri || error.message, code) : error;
+  }
 }
 const enumOf = (names, start = 0) => { const o = {}; names.forEach((n, i) => { o[n] = i + start; o[i + start] = n; }); return o; };
 const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3, 0: 'Error', 1: 'Warning', 2: 'Information', 3: 'Hint' };
@@ -236,9 +285,11 @@ const providers = { completion: [], hover: [], definition: [], format: [] };
 const emitters = {
   openDoc: new EventEmitter(), changeDoc: new EventEmitter(), closeDoc: new EventEmitter(), saveDoc: new EventEmitter(),
   config: new EventEmitter(), activeEditor: new EventEmitter(), folders: new EventEmitter(), extensions: new EventEmitter(),
-  selection: new EventEmitter(), termOpen: new EventEmitter(), termClose: new EventEmitter(), activeTerm: new EventEmitter(),
+  selection: new EventEmitter(), theme: new EventEmitter(), termOpen: new EventEmitter(), termClose: new EventEmitter(), activeTerm: new EventEmitter(),
 };
 const outputChannels = new Map();
+const diagnosticCollections = new Map();
+const diagnosticChangeEmitter = new EventEmitter();
 const contextKeys = new Map([['isMac', true], ['isLinux', false], ['isWindows', false], ['isWeb', false], ['vscode.extensionDevelopment', false]]);
 const webviews = new Map();
 const viewProviders = new Map();
@@ -280,35 +331,111 @@ function makeDocument(info) {
 function documentFor(uriString) { return state.documents.get(Uri.parse(uriString).toString()); }
 
 // ---------------------------------------------------------------- configuration
-function settingValue(key) {
-  if (Object.prototype.hasOwnProperty.call(state.settings, key)) return { found: true, value: state.settings[key] };
+// Defaults of VS Code's own settings that extensions commonly read (search.exclude, files.exclude, editor.*, http.*);
+// without them `Object.entries(config.get('search.exclude'))` and similar throw during activation.
+const CORE_DEFAULTS = {
+  'editor.tabSize': 4, 'editor.insertSpaces': true, 'editor.detectIndentation': true, 'editor.fontSize': 12, 'editor.fontFamily': "Menlo, Monaco, 'Courier New', monospace",
+  'editor.fontWeight': 'normal', 'editor.lineHeight': 0, 'editor.wordWrap': 'off', 'editor.wordWrapColumn': 80, 'editor.rulers': [], 'editor.formatOnSave': false, 'editor.formatOnSaveMode': 'file',
+  'editor.formatOnType': false, 'editor.formatOnPaste': false, 'editor.defaultFormatter': null, 'editor.codeActionsOnSave': {}, 'editor.lineNumbers': 'on', 'editor.cursorStyle': 'line',
+  'editor.renderWhitespace': 'selection', 'editor.minimap.enabled': true, 'editor.codeLens': true, 'editor.hover.enabled': true, 'editor.inlayHints.enabled': 'on',
+  'editor.semanticHighlighting.enabled': 'configuredByTheme', 'editor.bracketPairColorization.enabled': true, 'editor.guides.indentation': true, 'editor.autoClosingBrackets': 'languageDefined',
+  'editor.quickSuggestions': { other: 'on', comments: 'off', strings: 'off' }, 'editor.suggestSelection': 'first', 'editor.snippetSuggestions': 'inline', 'editor.acceptSuggestionOnEnter': 'on',
+  'editor.tokenColorCustomizations': {}, 'editor.wordSeparators': '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?', 'editor.inlineSuggest.enabled': true, 'editor.linkedEditing': false,
+  'files.exclude': { '**/.git': true, '**/.svn': true, '**/.hg': true, '**/CVS': true, '**/.DS_Store': true, '**/Thumbs.db': true },
+  'files.watcherExclude': { '**/.git/objects/**': true, '**/.git/subtree-cache/**': true, '**/node_modules/*/**': true, '**/.hg/store/**': true },
+  'files.associations': {}, 'files.encoding': 'utf8', 'files.eol': 'auto', 'files.autoSave': 'off', 'files.insertFinalNewline': false, 'files.trimTrailingWhitespace': false,
+  'files.trimFinalNewlines': false, 'files.defaultLanguage': '', 'files.readonlyInclude': {}, 'files.readonlyExclude': {},
+  'search.exclude': { '**/node_modules': true, '**/bower_components': true, '**/*.code-search': true }, 'search.useIgnoreFiles': true, 'search.useGlobalIgnoreFiles': false, 'search.followSymlinks': true,
+  'workbench.colorTheme': 'Default Dark Modern', 'workbench.iconTheme': 'vs-seti', 'workbench.colorCustomizations': {}, 'workbench.editor.enablePreview': true,
+  'terminal.integrated.defaultProfile.osx': null, 'terminal.integrated.env.osx': {}, 'terminal.integrated.cwd': '', 'terminal.integrated.fontSize': 12, 'terminal.integrated.shellIntegration.enabled': true,
+  'http.proxy': '', 'http.proxyStrictSSL': true, 'http.proxySupport': 'override', 'http.proxyAuthorization': null, 'http.systemCertificates': true, 'http.noProxy': [],
+  'git.enabled': true, 'git.path': null, 'git.autofetch': false, 'git.autoRepositoryDetection': true, 'telemetry.telemetryLevel': 'off', 'telemetry.enableTelemetry': false,
+  'security.workspace.trust.enabled': true, 'diffEditor.ignoreTrimWhitespace': true, 'explorer.fileNesting.enabled': false, 'extensions.autoUpdate': false, 'window.zoomLevel': 0,
+  'debug.console.fontSize': 12, 'emmet.includeLanguages': {}, 'emmet.showExpandedAbbreviation': 'always', 'remote.extensionKind': {},
+};
+// What VS Code's configuration registry uses when a contributed setting declares a type but no default.
+function typeDefault(type) {
+  switch (Array.isArray(type) ? type[0] : type) {
+    case 'boolean': return false; case 'integer': case 'number': return 0; case 'string': return '';
+    case 'array': return []; case 'object': return {}; default: return null;
+  }
+}
+let defaultsCache = null;
+function configDefaults() {
+  if (defaultsCache) return defaultsCache;
+  const defaults = new Map(Object.entries(CORE_DEFAULTS));
   for (const ext of state.extensions) {
-    const props = (ext.packageJSON.contributes && ext.packageJSON.contributes.configuration) || {};
-    for (const block of Array.isArray(props) ? props : [props]) {
-      const spec = block.properties && block.properties[key];
-      if (spec && 'default' in spec) return { found: true, value: spec.default, isDefault: true };
+    const c = ext.packageJSON.contributes && ext.packageJSON.contributes.configuration;
+    for (const block of Array.isArray(c) ? c : c ? [c] : []) {
+      for (const [key, spec] of Object.entries((block && block.properties) || {})) {
+        if (!defaults.has(key)) defaults.set(key, spec && 'default' in spec ? spec.default : typeDefault(spec && spec.type));
+      }
     }
   }
+  keysCache = null;
+  return (defaultsCache = defaults);
+}
+// Sorted keys of every known setting; reset whenever the defaults or the user settings change.
+let keysCache = null;
+function allSettingKeys() {
+  return keysCache || (keysCache = [...new Set([...configDefaults().keys(), ...Object.keys(state.settings)])].sort());
+}
+function settingsChanged() { keysCache = null; }
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// Returned values are copies, so an extension that mutates what it read can't corrupt the defaults for everyone.
+const copyOf = (v) => (v !== null && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
+function settingValue(key) {
+  if (own(state.settings, key)) return { found: true, value: state.settings[key] };
+  const defaults = configDefaults();
+  if (defaults.has(key)) return { found: true, value: defaults.get(key), isDefault: true };
   return { found: false };
 }
+// Everything under `prefix` as a nested object: "a.b.c" under "a." becomes { b: { c } }.
+function sectionValue(prefix) {
+  const result = {}; let any = false;
+  for (const key of allSettingKeys()) {
+    if (!key.startsWith(prefix)) continue;
+    const parts = key.slice(prefix.length).split('.'); let node = result;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (node[parts[i]] === undefined || node[parts[i]] === null || typeof node[parts[i]] !== 'object' || Array.isArray(node[parts[i]])) node[parts[i]] = {};
+      node = node[parts[i]];
+    }
+    const leaf = parts[parts.length - 1]; const { value } = settingValue(key);
+    node[leaf] = node[leaf] && typeof node[leaf] === 'object' && value && typeof value === 'object' && !Array.isArray(value) ? { ...value, ...node[leaf] } : copyOf(value);
+    any = true;
+  }
+  return any ? result : undefined;
+}
 function getConfiguration(section) {
+  section = typeof section === 'string' ? section : undefined;
   const prefix = section ? section + '.' : '';
   const lookup = (key) => {
     const direct = settingValue(prefix + key);
-    if (direct.found) return direct;
+    if (direct.found) return { ...direct, value: copyOf(direct.value) };
     // A request for a parent key ("a") when only "a.b" is defined: build the object.
-    const full = prefix + key; const result = {}; let any = false;
-    const keys = new Set(Object.keys(state.settings));
-    for (const ext of state.extensions) { const c = ext.packageJSON.contributes && ext.packageJSON.contributes.configuration; for (const block of Array.isArray(c) ? c : c ? [c] : []) Object.keys(block.properties || {}).forEach((k) => keys.add(k)); }
-    for (const k of keys) if (k.startsWith(full + '.')) { result[k.slice(full.length + 1)] = settingValue(k).value; any = true; }
-    return any ? { found: true, value: result } : { found: false };
+    const value = sectionValue(prefix + key + '.');
+    return value === undefined ? { found: false } : { found: true, value };
   };
-  return {
-    get: (key, fallback) => { const r = lookup(key); return r.found ? r.value : fallback; },
+  const config = {
+    get: (key, fallback) => { const r = lookup(key); return r.found && r.value !== undefined ? r.value : fallback; },
     has: (key) => lookup(key).found,
-    inspect: (key) => { const r = lookup(key); return r.found ? { key: prefix + key, defaultValue: r.isDefault ? r.value : undefined, globalValue: r.isDefault ? undefined : r.value } : undefined; },
-    update: async (key, value) => { state.settings[prefix + key] = value; notify('configuration/update', { key: prefix + key, value }); emitters.config.fire({ affectsConfiguration: (s) => (prefix + key).startsWith(s) }); },
+    inspect: (key) => {
+      const full = prefix + key; const defaults = configDefaults();
+      // Like VS Code: an object even for a key nobody registered (callers read .globalValue unguarded).
+      return { key: full, defaultValue: copyOf(defaults.get(full)), globalValue: own(state.settings, full) ? copyOf(state.settings[full]) : undefined, workspaceValue: undefined, workspaceFolderValue: undefined };
+    },
+    update: async (key, value) => {
+      const full = prefix + key;
+      if (value === undefined) delete state.settings[full]; else state.settings[full] = value;
+      settingsChanged();
+      notify('configuration/update', { key: full, value: value === undefined ? null : value });
+      emitters.config.fire({ affectsConfiguration: (s) => full === s || full.startsWith(s + '.') || String(s).startsWith(full + '.') });
+    },
   };
+  // VS Code also exposes the section's values as properties: getConfiguration('todo-tree.general').tags.
+  const values = sectionValue(prefix);
+  if (values) for (const [k, v] of Object.entries(values)) if (!own(config, k)) config[k] = v;
+  return config;
 }
 
 // ---------------------------------------------------------------- vscode namespaces
@@ -605,7 +732,7 @@ const window = {
   showInformationMessage: (m, ...a) => showMessage('info', m, a), showWarningMessage: (m, ...a) => showMessage('warning', m, a), showErrorMessage: (m, ...a) => showMessage('error', m, a),
   createOutputChannel, createStatusBarItem,
   setStatusBarMessage(text, hideAfter) { const item = createStatusBarItem(StatusBarAlignment.Left, 1000); item.text = String(text); item.show(); let timer; if (typeof hideAfter === 'number') timer = setTimeout(() => item.dispose(), hideAfter); return new Disposable(() => { clearTimeout(timer); item.dispose(); }); },
-  async showQuickPick(items, options) { const list = await items; const labels = list.map((i) => (typeof i === 'string' ? i : i.label)); const picked = await request('window/showQuickPick', { items: labels, placeHolder: options && options.placeHolder, canPickMany: !!(options && options.canPickMany) }); if (picked == null) return undefined; return options && options.canPickMany ? picked.map((l) => list[labels.indexOf(l)]) : list[labels.indexOf(picked)]; },
+  async showQuickPick(items, options) { const list = ((await items) || []).filter((i) => i && i.kind !== QuickPickItemKind.Separator); const labels = list.map((i) => (typeof i === 'string' ? i : i.label)); const picked = await request('window/showQuickPick', { items: labels, placeHolder: options && options.placeHolder, canPickMany: !!(options && options.canPickMany) }); if (picked == null) return undefined; return options && options.canPickMany ? picked.map((l) => list[labels.indexOf(l)]) : list[labels.indexOf(picked)]; },
   async showInputBox(options) { const v = await request('window/showInputBox', { prompt: options && options.prompt, value: options && options.value, placeHolder: options && options.placeHolder }); return v == null ? undefined : v; },
   async showTextDocument(arg) { const uri = arg && arg.uri ? arg.uri : arg; await request('window/openDocument', { uri: uri.toString() }); return undefined; },
   async withProgress(options, task) { const token = new CancellationTokenSource().token; return task({ report() {} }, token); },
@@ -617,7 +744,6 @@ const window = {
   createTextEditorDecorationType() { return { key: 'decoration', dispose() {} }; },
   createWebviewPanel,
   tabGroups,
-  createLanguageStatusItem() { return { text: '', severity: 0, dispose() {} }; },
   onDidChangeTextEditorVisibleRanges: new EventEmitter().event, onDidChangeTextEditorOptions: new EventEmitter().event, onDidChangeTextEditorViewColumn: new EventEmitter().event,
   registerWebviewPanelSerializer() { return new Disposable(() => {}); },
   registerTreeDataProvider(viewId, provider) { registerTree(viewId, provider); return new Disposable(() => treeViews.delete(viewId)); },
@@ -627,7 +753,62 @@ const window = {
   async showOpenDialog(o = {}) { const r = await request('window/showOpenDialog', { canSelectFiles: o.canSelectFiles !== false, canSelectFolders: !!o.canSelectFolders, canSelectMany: !!o.canSelectMany, title: o.title, openLabel: o.openLabel, defaultPath: o.defaultUri && o.defaultUri.fsPath }); return r ? r.map((p) => Uri.file(p)) : undefined; },
   async showSaveDialog(o = {}) { const r = await request('window/showSaveDialog', { title: o.title, saveLabel: o.saveLabel, defaultPath: o.defaultUri && o.defaultUri.fsPath }); return r ? Uri.file(r) : undefined; },
   async showWorkspaceFolderPick() { return workspace.workspaceFolders && workspace.workspaceFolders[0]; },
+  createQuickPick, createInputBox,
+  get activeColorTheme() { return { kind: colorThemeKind() }; }, onDidChangeActiveColorTheme: emitters.theme.event,
+  activeNotebookEditor: undefined, visibleNotebookEditors: [], onDidChangeActiveNotebookEditor: new EventEmitter().event, onDidChangeVisibleNotebookEditors: new EventEmitter().event,
+  onDidChangeNotebookEditorSelection: new EventEmitter().event, onDidChangeNotebookEditorVisibleRanges: new EventEmitter().event,
+  onDidChangeTerminalState: new EventEmitter().event, onDidWriteTerminalData: new EventEmitter().event, onDidChangeTerminalShellIntegration: new EventEmitter().event,
+  onDidStartTerminalShellExecution: new EventEmitter().event, onDidEndTerminalShellExecution: new EventEmitter().event,
+  registerTerminalLinkProvider() { return new Disposable(() => {}); }, registerTerminalProfileProvider() { return new Disposable(() => {}); },
+  registerExternalUriOpener() { return new Disposable(() => {}); },
 };
+
+// The app's appearance arrives as workbench.colorTheme (see ExtensionHostModel), as in VS Code where it names the theme.
+function colorThemeKind() { return /light/i.test(String(settingValue('workbench.colorTheme').value)) ? ColorThemeKind.Light : ColorThemeKind.Dark; }
+
+// createQuickPick / createInputBox: the controller objects extensions configure, shown with the app's quick pick and
+// input box. Events fire in VS Code's order (change selection, accept, then hide).
+function quickInputBase() {
+  const hide = new EventEmitter(); const accept = new EventEmitter(); const changeValue = new EventEmitter(); const button = new EventEmitter();
+  return { title: undefined, step: undefined, totalSteps: undefined, enabled: true, busy: false, ignoreFocusOut: false, value: '', placeholder: undefined, buttons: [],
+    onDidHide: hide.event, onDidAccept: accept.event, onDidChangeValue: changeValue.event, onDidTriggerButton: button.event, _hide: hide, _accept: accept, _changeValue: changeValue, _shown: false };
+}
+function createQuickPick() {
+  const q = quickInputBase(); const selection = new EventEmitter(); const active = new EventEmitter();
+  Object.assign(q, { items: [], activeItems: [], selectedItems: [], canSelectMany: false, matchOnDescription: false, matchOnDetail: false, keepScrollPosition: false, sortByLabel: true,
+    onDidChangeSelection: selection.event, onDidChangeActive: active.event, onDidTriggerItemButton: new EventEmitter().event });
+  q.show = () => {
+    if (q._shown) return; q._shown = true;
+    setImmediate(async () => {
+      const items = (q.items || []).filter((i) => i && i.kind !== QuickPickItemKind.Separator); const labels = items.map((i) => i.label);
+      let picked = null;
+      try { picked = await request('window/showQuickPick', { items: labels, placeHolder: q.placeholder || q.title, canPickMany: !!q.canSelectMany }); } catch (_) { /* treated as cancel */ }
+      if (!q._shown) return;
+      const chosen = picked == null ? [] : (Array.isArray(picked) ? picked : [picked]).map((l) => items[labels.indexOf(l)]).filter(Boolean);
+      if (chosen.length) { q.activeItems = chosen; q.selectedItems = chosen; active.fire(chosen); selection.fire(chosen); q._accept.fire(); }
+      q._shown = false; q._hide.fire();
+    });
+  };
+  q.hide = () => { if (q._shown) { q._shown = false; q._hide.fire(); } };
+  q.dispose = () => { q.hide(); };
+  return q;
+}
+function createInputBox() {
+  const q = quickInputBase(); Object.assign(q, { prompt: undefined, password: false, validationMessage: undefined, valueSelection: undefined });
+  q.show = () => {
+    if (q._shown) return; q._shown = true;
+    setImmediate(async () => {
+      let value = null;
+      try { value = await request('window/showInputBox', { prompt: q.prompt || q.title, value: q.value, placeHolder: q.placeholder, password: !!q.password }); } catch (_) { /* cancel */ }
+      if (!q._shown) return;
+      if (value != null) { q.value = String(value); q._changeValue.fire(q.value); q._accept.fire(); }
+      q._shown = false; q._hide.fire();
+    });
+  };
+  q.hide = () => { if (q._shown) { q._shown = false; q._hide.fire(); } };
+  q.dispose = () => { q.hide(); };
+  return q;
+}
 
 const workspace = {
   get workspaceFolders() { return state.root ? [{ uri: Uri.file(state.root), name: path.basename(state.root), index: 0 }] : undefined; },
@@ -669,14 +850,32 @@ const workspace = {
     return { onDidCreate: created.event, onDidChange: changed.event, onDidDelete: deleted.event, ignoreCreateEvents: !!ignoreCreate, ignoreChangeEvents: !!ignoreChange, ignoreDeleteEvents: !!ignoreDelete, dispose() { if (watcher) watcher.close(); } };
   },
   registerTextDocumentContentProvider() { return new Disposable(() => {}); }, registerFileSystemProvider() { return new Disposable(() => {}); }, registerTaskProvider() { return new Disposable(() => {}); },
-  fs: {
-    readFile: async (u) => new Uint8Array(fs.readFileSync(u.fsPath)), writeFile: async (u, c) => fs.writeFileSync(u.fsPath, c),
-    stat: async (u) => { const s = fs.statSync(u.fsPath); return { type: s.isDirectory() ? FileType.Directory : FileType.File, ctime: s.ctimeMs, mtime: s.mtimeMs, size: s.size }; },
-    readDirectory: async (u) => fs.readdirSync(u.fsPath, { withFileTypes: true }).map((d) => [d.name, d.isDirectory() ? FileType.Directory : FileType.File]),
-    createDirectory: async (u) => fs.mkdirSync(u.fsPath, { recursive: true }), delete: async (u, o) => fs.rmSync(u.fsPath, { recursive: !!(o && o.recursive), force: true }),
-    rename: async (a, b) => fs.renameSync(a.fsPath, b.fsPath), copy: async (a, b) => fs.cpSync(a.fsPath, b.fsPath, { recursive: true }),
-  },
+  fs: fileSystemApi(),
+  get workspaceFile() { return undefined; },
+  onWillCreateFiles: new EventEmitter().event, onWillDeleteFiles: new EventEmitter().event, onWillRenameFiles: new EventEmitter().event,
+  onDidOpenNotebookDocument: new EventEmitter().event, onDidCloseNotebookDocument: new EventEmitter().event, onDidChangeNotebookDocument: new EventEmitter().event,
+  onDidSaveNotebookDocument: new EventEmitter().event, onDidChangeWorkspaceTrust: new EventEmitter().event,
 };
+
+// vscode.workspace.fs: errors are FileSystemErrors (as in VS Code), and options such as overwrite/create are honoured.
+function fileSystemApi() {
+  const guard = (fn) => async (uri, ...rest) => { try { return await fn(uri, ...rest); } catch (e) { throw FileSystemError.fromNode(e, uri); } };
+  const typeOf = (s) => (s.isSymbolicLink() ? FileType.SymbolicLink : 0) | (s.isDirectory() ? FileType.Directory : s.isFile() ? FileType.File : FileType.Unknown);
+  return {
+    readFile: guard(async (u) => new Uint8Array(await fs.promises.readFile(u.fsPath))),
+    writeFile: guard(async (u, c) => { await fs.promises.mkdir(path.dirname(u.fsPath), { recursive: true }); await fs.promises.writeFile(u.fsPath, c); }),
+    stat: guard(async (u) => {
+      const l = await fs.promises.lstat(u.fsPath); const s = l.isSymbolicLink() ? await fs.promises.stat(u.fsPath).catch(() => l) : l;
+      return { type: (l.isSymbolicLink() ? FileType.SymbolicLink : 0) | (s.isDirectory() ? FileType.Directory : s.isFile() ? FileType.File : FileType.Unknown), ctime: s.ctimeMs, mtime: s.mtimeMs, size: s.size, permissions: (s.mode & 0o200) ? undefined : 1 };
+    }),
+    readDirectory: guard(async (u) => (await fs.promises.readdir(u.fsPath, { withFileTypes: true })).map((d) => [d.name, typeOf(d)])),
+    createDirectory: guard(async (u) => { await fs.promises.mkdir(u.fsPath, { recursive: true }); }),
+    delete: guard(async (u, o) => { await fs.promises.lstat(u.fsPath); await fs.promises.rm(u.fsPath, { recursive: !!(o && o.recursive), force: true }); }),
+    rename: guard(async (a, b, o) => { if (!(o && o.overwrite) && fs.existsSync(b.fsPath)) throw FileSystemError.FileExists(b); await fs.promises.rename(a.fsPath, b.fsPath); }),
+    copy: guard(async (a, b, o) => { if (!(o && o.overwrite) && fs.existsSync(b.fsPath)) throw FileSystemError.FileExists(b); await fs.promises.cp(a.fsPath, b.fsPath, { recursive: true, force: true }); }),
+    isWritableFileSystem: (scheme) => (scheme === 'file' ? true : undefined),
+  };
+}
 
 const languages = {
   registerCompletionItemProvider(selector, provider, ...triggers) { const entry = { selector, provider, triggers }; providers.completion.push(entry); return new Disposable(() => { providers.completion = providers.completion.filter((e) => e !== entry); }); },
@@ -685,19 +884,40 @@ const languages = {
   registerDefinitionProvider(selector, provider) { const entry = { selector, provider }; providers.definition.push(entry); return new Disposable(() => { providers.definition = providers.definition.filter((e) => e !== entry); }); },
   createDiagnosticCollection(name = 'default') {
     const store = new Map();
-    const publish = (uri) => notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: (store.get(uri.toString()) || { diagnostics: [] }).diagnostics.map((d) => ({ range: { start: { line: d.range.start.line, character: d.range.start.character }, end: { line: d.range.end.line, character: d.range.end.character } }, severity: d.severity ?? 0, message: d.message, source: d.source || name, code: d.code && typeof d.code === 'object' ? String(d.code.value) : d.code === undefined ? undefined : String(d.code) })) });
+    diagnosticCollections.set(name, store);
+    const publish = (uri) => {
+      const diags = (store.get(uri.toString()) || { diagnostics: [] }).diagnostics;
+      notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: diags.map((d) => ({ range: { start: { line: d.range.start.line, character: d.range.start.character }, end: { line: d.range.end.line, character: d.range.end.character } }, severity: d.severity ?? 0, message: d.message, source: d.source || name, code: d.code && typeof d.code === 'object' ? String(d.code.value) : d.code === undefined ? undefined : String(d.code) })) });
+      diagnosticChangeEmitter.fire({ uris: [uri] });
+    };
     return {
       name,
       set(a, b) { if (Array.isArray(a)) { for (const [uri, list] of a) { store.set(uri.toString(), { uri, diagnostics: list || [] }); publish(uri); } } else { store.set(a.toString(), { uri: a, diagnostics: b || [] }); publish(a); } },
-      delete(uri) { store.delete(uri.toString()); notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); },
-      clear() { for (const { uri } of store.values()) notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); store.clear(); },
+      delete(uri) { store.delete(uri.toString()); notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); diagnosticChangeEmitter.fire({ uris: [uri] }); },
+      clear() { const uris = [...store.values()].map((v) => v.uri); for (const uri of uris) notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); store.clear(); if (uris.length) diagnosticChangeEmitter.fire({ uris }); },
       forEach(cb) { for (const { uri, diagnostics } of store.values()) cb(uri, diagnostics, this); },
-      get(uri) { return (store.get(uri.toString()) || {}).diagnostics; }, has(uri) { return store.has(uri.toString()); }, dispose() { this.clear(); },
+      get(uri) { return (store.get(uri.toString()) || {}).diagnostics; }, has(uri) { return store.has(uri.toString()); }, dispose() { this.clear(); diagnosticCollections.delete(name); },
     };
   },
-  getDiagnostics() { return []; }, async getLanguages() { return [...new Set([...state.documents.values()].map((d) => d.languageId))]; },
+  getDiagnostics(uri) {
+    if (uri) {
+      const key = (typeof uri === 'string' ? Uri.parse(uri) : uri).toString();
+      const out = [];
+      for (const store of diagnosticCollections.values()) { const entry = store.get(key); if (entry) out.push(...entry.diagnostics); }
+      return out;
+    }
+    const byUri = new Map();
+    for (const store of diagnosticCollections.values()) {
+      for (const [key, entry] of store.entries()) {
+        if (!byUri.has(key)) byUri.set(key, [entry.uri, []]);
+        byUri.get(key)[1].push(...entry.diagnostics);
+      }
+    }
+    return [...byUri.values()];
+  }, async getLanguages() { return [...new Set([...state.documents.values()].map((d) => d.languageId))]; },
   setLanguageConfiguration() { return new Disposable(() => {}); }, setTextDocumentLanguage: async (d) => d, match: (selector, doc) => selectorScore(selector, doc),
-  onDidChangeDiagnostics: new EventEmitter().event,
+  onDidChangeDiagnostics: diagnosticChangeEmitter.event,
+  createLanguageStatusItem(id, selector) { return { id, selector, name: undefined, text: '', detail: undefined, severity: LanguageStatusSeverity.Information, command: undefined, busy: false, accessibilityInformation: undefined, dispose() {} }; },
 };
 // Every other register*Provider just records nothing and returns a Disposable.
 for (const name of ['registerCodeActionsProvider', 'registerCodeLensProvider', 'registerDocumentRangeFormattingEditProvider', 'registerOnTypeFormattingEditProvider', 'registerRenameProvider', 'registerDocumentSymbolProvider', 'registerWorkspaceSymbolProvider', 'registerReferenceProvider', 'registerImplementationProvider', 'registerTypeDefinitionProvider', 'registerDeclarationProvider', 'registerDocumentHighlightProvider', 'registerDocumentLinkProvider', 'registerColorProvider', 'registerFoldingRangeProvider', 'registerSelectionRangeProvider', 'registerSignatureHelpProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider', 'registerDocumentSemanticTokensProvider', 'registerDocumentRangeSemanticTokensProvider', 'registerLinkedEditingRangeProvider', 'registerEvaluatableExpressionProvider', 'registerInlineValuesProvider', 'registerCallHierarchyProvider', 'registerTypeHierarchyProvider', 'registerDocumentDropEditProvider']) {
@@ -719,13 +939,31 @@ function selectorScore(selector, doc) {
 const env = {
   appName: 'Ulna', appRoot: '', appHost: 'desktop', language: 'en', uriScheme: 'ulna', machineId: crypto.createHash('sha1').update(os.hostname()).digest('hex'),
   sessionId: crypto.randomUUID(), shell: process.env.SHELL || '/bin/zsh', uiKind: UIKind.Desktop, isTelemetryEnabled: false, isNewAppInstall: false, remoteName: undefined,
-  onDidChangeTelemetryEnabled: new EventEmitter().event,
+  onDidChangeTelemetryEnabled: new EventEmitter().event, onDidChangeShell: new EventEmitter().event,
   createTelemetryLogger() { return { logUsage() {}, logError() {}, dispose() {}, onDidChangeEnableStates: new EventEmitter().event, isUsageEnabled: false, isErrorsEnabled: false }; },
   logLevel: 3, onDidChangeLogLevel: new EventEmitter().event,
   clipboard: { readText: async () => request('env/clipboardRead', {}), writeText: async (t) => request('env/clipboardWrite', { text: String(t) }) },
   openExternal: async (uri) => request('env/openExternal', { url: uri.toString() }).then(() => true),
   asExternalUri: async (u) => u,
 };
+
+// VS Code's install folder, as extensions expect to find it under env.appRoot: they read product.json, and search
+// extensions (Todo Tree, …) run the ripgrep VS Code ships at node_modules/@vscode/ripgrep/bin/rg. Ulna links the
+// user's own rg there when it is on PATH. Never throws: without it env.appRoot is just an empty folder.
+function prepareAppRoot(root) {
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, 'product.json'), JSON.stringify({ nameShort: 'Ulna', nameLong: 'Ulna', applicationName: 'ulna', dataFolderName: '.ulna', urlProtocol: 'ulna', version: vscode.version }));
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'ulna', version: vscode.version }));
+    const rg = (process.env.PATH || '').split(':').map((d) => path.join(d, 'rg')).find((f) => { try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); } catch (_) { return false; } });
+    for (const folder of ['node_modules/@vscode/ripgrep/bin', 'node_modules.asar.unpacked/@vscode/ripgrep/bin', 'node_modules/vscode-ripgrep/bin', 'node_modules.asar.unpacked/vscode-ripgrep/bin']) {
+      const link = path.join(root, folder, 'rg');
+      try { fs.rmSync(link, { force: true }); } catch (_) { /* absent */ }
+      if (rg) { fs.mkdirSync(path.dirname(link), { recursive: true }); fs.symlinkSync(rg, link); }
+    }
+  } catch (e) { log('Extension Host', `Could not prepare env.appRoot: ${e.message}`); }
+  return root;
+}
 
 const extensionsApi = {
   get all() { return state.extensions.map((e) => e.api); },
@@ -812,7 +1050,54 @@ class NotebookData { constructor(cells) { this.cells = cells; } }
 class NotebookRange { constructor(start, end) { this.start = start; this.end = end; } }
 class DataTransferItem { constructor(value) { this.value = value; } async asString() { return String(this.value); } asFile() {} }
 class DataTransfer { constructor() { this._m = new Map(); } get(k) { return this._m.get(k); } set(k, v) { this._m.set(k, v); } forEach(cb) { this._m.forEach((v, k) => cb(v, k, this)); } [Symbol.iterator]() { return this._m[Symbol.iterator](); } }
-class ThemeColorPlaceholder {}
+class CallHierarchyItem { constructor(kind, name, detail, uri, range, selectionRange) { Object.assign(this, { kind, name, detail, uri, range, selectionRange }); } }
+class CallHierarchyIncomingCall { constructor(from, fromRanges) { this.from = from; this.fromRanges = fromRanges; } }
+class CallHierarchyOutgoingCall { constructor(to, fromRanges) { this.to = to; this.fromRanges = fromRanges; } }
+class TypeHierarchyItem { constructor(kind, name, detail, uri, range, selectionRange) { Object.assign(this, { kind, name, detail, uri, range, selectionRange }); } }
+class SignatureHelp { constructor() { this.signatures = []; this.activeSignature = 0; this.activeParameter = 0; } }
+class SignatureInformation { constructor(label, documentation) { this.label = label; this.documentation = documentation; this.parameters = []; } }
+class ParameterInformation { constructor(label, documentation) { this.label = label; this.documentation = documentation; } }
+class InlineCompletionItem { constructor(insertText, range, command) { Object.assign(this, { insertText, range, command }); } }
+class InlineCompletionList { constructor(items) { this.items = items; } }
+class LinkedEditingRanges { constructor(ranges, wordPattern) { this.ranges = ranges; this.wordPattern = wordPattern; } }
+class EvaluatableExpression { constructor(range, expression) { this.range = range; this.expression = expression; } }
+class InlineValueText { constructor(range, text) { this.range = range; this.text = text; } }
+class InlineValueVariableLookup { constructor(range, variableName, caseSensitiveLookup = true) { Object.assign(this, { range, variableName, caseSensitiveLookup }); } }
+class InlineValueEvaluatableExpression { constructor(range, expression) { this.range = range; this.expression = expression; } }
+class DocumentDropEdit { constructor(insertText, title, kind) { Object.assign(this, { insertText, title, kind }); } }
+class DocumentPasteEdit { constructor(insertText, title, kind) { Object.assign(this, { insertText, title, kind }); } }
+class SnippetTextEdit { constructor(range, snippet) { this.range = range; this.snippet = snippet; } static replace(r, s) { return new SnippetTextEdit(r, s); } static insert(p, s) { return new SnippetTextEdit(new Range(p, p), s); } }
+let breakpointCounter = 0;
+class Breakpoint { constructor(enabled = true, condition, hitCondition, logMessage) { Object.assign(this, { id: `bp-${++breakpointCounter}`, enabled, condition, hitCondition, logMessage }); } }
+class SourceBreakpoint extends Breakpoint { constructor(location, enabled, condition, hitCondition, logMessage) { super(enabled, condition, hitCondition, logMessage); this.location = location; } }
+class FunctionBreakpoint extends Breakpoint { constructor(functionName, enabled, condition, hitCondition, logMessage) { super(enabled, condition, hitCondition, logMessage); this.functionName = functionName; } }
+class DebugAdapterExecutable { constructor(command, args = [], options) { Object.assign(this, { command, args, options }); } }
+class DebugAdapterServer { constructor(port, host) { this.port = port; this.host = host; } }
+class DebugAdapterNamedPipeServer { constructor(path_) { this.path = path_; } }
+class DebugAdapterInlineImplementation { constructor(implementation) { this.implementation = implementation; } }
+class TestMessage { constructor(message) { this.message = message; } static diff(message, expected, actual) { return Object.assign(new TestMessage(message), { expectedOutput: expected, actualOutput: actual }); } }
+class TestTag { constructor(id) { this.id = id; } }
+class TerminalLink { constructor(startIndex, length, tooltip) { Object.assign(this, { startIndex, length, tooltip }); } }
+class TerminalProfile { constructor(options) { this.options = options; } }
+class TaskGroup { constructor(id, label) { this.id = id; this.label = label; this.isDefault = undefined; } }
+Object.assign(TaskGroup, { Clean: new TaskGroup('clean', 'Clean'), Build: new TaskGroup('build', 'Build'), Rebuild: new TaskGroup('rebuild', 'Rebuild'), Test: new TaskGroup('test', 'Test') });
+class LanguageModelError extends Error { static NoPermissions(m) { return Object.assign(new LanguageModelError(m), { code: 'NoPermissions' }); } static Blocked(m) { return Object.assign(new LanguageModelError(m), { code: 'Blocked' }); } static NotFound(m) { return Object.assign(new LanguageModelError(m), { code: 'NotFound' }); } }
+ThemeIcon.File = new ThemeIcon('file'); ThemeIcon.Folder = new ThemeIcon('folder');
+const DocumentHighlightKind = { Text: 0, Read: 1, Write: 2 };
+const IndentAction = { None: 0, Indent: 1, IndentOutdent: 2, Outdent: 3 };
+const QuickInputButtonLocation = { Title: 1, Inline: 2 };
+const QuickInputButtons = { Back: { iconPath: new ThemeIcon('arrow-left') } };
+const ShellQuoting = { Escape: 1, Strong: 2, Weak: 3 };
+const TerminalLocation = { Panel: 1, Editor: 2 };
+const InlineCompletionTriggerKind = { Invoke: 0, Automatic: 1 };
+const NotebookCellStatusBarAlignment = { Left: 1, Right: 2 };
+const NotebookControllerAffinity = { Default: 1, Preferred: 2 };
+const NotebookEditorRevealType = { Default: 0, InCenter: 1, InCenterIfOutsideViewport: 2, AtTop: 3 };
+const CommentThreadState = { Unresolved: 0, Resolved: 1 };
+const CommentMode = { Editing: 0, Preview: 1 };
+const DebugConsoleMode = { Separate: 0, MergeWithParent: 1 };
+const LanguageModelChatMessageRole = { User: 1, Assistant: 2 };
+const ExternalUriOpenerPriority = { None: 0, Option: 1, Default: 2, Preferred: 3 };
 const MORE_API_NAMES = 'TabInputNotebookDiff TabInputTextMultiDiff TabInputChat TabInputTerminal NotebookEdit NotebookCellStatusBarItem NotebookDocumentChangeEvent NotebookControllerAffinity NotebookControllerAffinity2 NotebookEditorRevealType NotebookCellExecutionState TerminalOutputAnchor TerminalCompletionItem TerminalCompletionList TerminalShellType TerminalExitStatus TerminalEditorTabInput ChatErrorLevel ChatResponseCodeblockUriPart ChatResponseCodeCitationPart ChatResponseConfirmationPart ChatResponseMarkdownWithVulnerabilitiesPart ChatResponseTextEditPart ChatResponseNotebookEditPart ChatResponseWarningPart ChatResponseMovePart ChatResponseThinkingProgressPart ChatPrepareToolInvocationPart ChatReferenceBinaryData ChatReferenceDiagnostic ChatRequest ChatResult ChatVariableLevel ChatCopyKind ChatEditingSessionActionOutcome ChatSessionStatus LanguageModelChatToolMode LanguageModelToolExtensionSource LanguageModelToolMCPSource LanguageModelToolConfirmationMessages LanguageModelChatRequestHandleOptions PreparedToolInvocation McpHttpServerDefinition McpStdioServerDefinition McpServerDefinition ToolResultAudience TestCoverageCount FileCoverage StatementCoverage BranchCoverage DeclarationCoverage TestRunRequest2 TestMessageStackFrame TestResultSnapshot TextMergeConflict SourceControlInputBoxValidationType QuickDiffProvider IssueUriRequest IssueReporterData TelemetryTrustedValue ExtensionTerminalOptions ThemeIcon2 CommentAuthorInformation CommentReaction CommentThread2 CommentingRange InteractiveWindowOptions InteractiveEditorResponseFeedbackKind AccessibilityInformation PortAttributes PortAutoForwardAction TunnelPrivacyID TimelineItem WebviewEditorTabInput StatusBarItemAlignment InlineSuggestion InlineSuggestionList InlineCompletionDisplayLocationKind InlineCompletionEndOfLifeReasonKind InlineCompletionsDisposeReasonKind InlineEdit InlineEditTriggerKind DocumentPasteEdit DocumentPasteEditKind DocumentDropEditKind DocumentDropOrPasteEditKind DocumentPasteTriggerKind DocumentPasteProviderMetadata MultiDocumentHighlight LinkedEditingRangeProvider WorkspaceFoldersChangeEvent AuthenticationGetSessionPresentationOptions AuthenticationProviderAuthenticationSessionsChangeEvent AuthenticationWwwAuthenticateRequest SecretStorage SecretStorageChangeEvent SnippetTextEdit NotebookCellOutputItem ColorTheme Event Thenable ProviderResult'.split(' ');
 const EXTRA_API_NAMES = ['TabInputTerminal', 'LanguageStatusSeverity', 'TestRunProfileKind', 'EnvironmentVariableMutatorType', 'TestResultState', 'WebviewPanel', 'ChatLocation', 'ChatRequestHandler', 'ThemeColor', 'GlobPattern', 'ShellQuoting', 'NotebookEditorRevealType', 'NotebookControllerAffinity', 'NotebookCellStatusBarAlignment', 'SnippetTextEdit', 'DocumentPasteTriggerKind', 'TerminalShellExecutionCommandLineConfidence', 'CommentThreadState', 'CommentThreadApplicability', 'DebugConsoleMode', 'ExternalUriOpenerPriority', 'LanguageModelChatToolMode', 'LanguageModelPromptTsxPart', 'LanguageModelDataPart', 'ChatToolInvocationPart', 'ChatResponseFileTreePart', 'ChatResponseAnchorPart', 'ChatResponseProgressPart', 'ChatResponseReferencePart', 'ChatResponseCommandButtonPart', 'ChatCompletionItem', 'CodeActionTriggerKind', 'DocumentSymbol', 'Breakpoint', 'DebugStackFrame', 'DebugThread', 'EvaluatableExpression', 'LinkedEditingRanges', 'RenameLocation', 'SignatureHelp', 'SignatureInformation', 'ParameterInformation', 'SignatureHelpTriggerKind', 'CallHierarchyIncomingCall', 'CallHierarchyOutgoingCall', 'TypeHierarchyItem', 'WorkspaceSymbol', 'TextEditorEdit', 'MarkdownString', 'TestItem', 'LogLevel', 'ColorThemeKind', 'OverviewRulerLane', 'DecorationRangeBehavior', 'TextEditorRevealType', 'TextEditorSelectionChangeKind', 'TextEditorCursorStyle',
   'TextEditorLineNumbersStyle', 'NotebookCellKind', 'QuickPickItemKind', 'TerminalExitReason', 'TreeItemCheckboxState', 'InputBoxValidationSeverity', 'FileChangeType', 'DiagnosticTag',
@@ -839,6 +1124,13 @@ const vscode = {
   DiagnosticRelatedInformation, InlayHint, InlayHintLabelPart, SemanticTokensLegend, SemanticTokens, SemanticTokensBuilder, FileDecoration, CodeActionKind, ShellExecution, ProcessExecution,
   CustomExecution, Task, NotebookCellOutputItem, NotebookCellOutput, NotebookCellData, NotebookData, NotebookRange, DataTransferItem, DataTransfer, ChatResultFeedbackKind,
   TabInputTextDiff, TabInputCustom, TabInputWebview, TabInputNotebook, TabInputTerminal, LanguageStatusSeverity, TestRunProfileKind, EnvironmentVariableMutatorType,
+  CallHierarchyItem, CallHierarchyIncomingCall, CallHierarchyOutgoingCall, TypeHierarchyItem, SignatureHelp, SignatureInformation, ParameterInformation,
+  InlineCompletionItem, InlineCompletionList, LinkedEditingRanges, EvaluatableExpression, InlineValueText, InlineValueVariableLookup, InlineValueEvaluatableExpression,
+  DocumentDropEdit, DocumentPasteEdit, SnippetTextEdit, Breakpoint, SourceBreakpoint, FunctionBreakpoint, DebugAdapterExecutable, DebugAdapterServer,
+  DebugAdapterNamedPipeServer, DebugAdapterInlineImplementation, TestMessage, TestTag, TerminalLink, TerminalProfile, TaskGroup, LanguageModelError,
+  DocumentHighlightKind, IndentAction, QuickInputButtonLocation, QuickInputButtons, ShellQuoting, TerminalLocation, InlineCompletionTriggerKind,
+  NotebookCellStatusBarAlignment, NotebookControllerAffinity, NotebookEditorRevealType, CommentThreadState, CommentMode, DebugConsoleMode,
+  LanguageModelChatMessageRole, ExternalUriOpenerPriority,
   version: '1.96.0',
   TreeItem, TreeItemCollapsibleState, TabInputText, Disposable, EventEmitter, Uri, Position, Range, Selection, Location, MarkdownString, Hover, ThemeColor, ThemeIcon, TextEdit, CompletionItem, CompletionList, Diagnostic,
   CancellationTokenSource, WorkspaceEdit, RelativePattern, SnippetString, CodeAction, DocumentLink, SymbolInformation, FileSystemError,
@@ -849,7 +1141,10 @@ const vscode = {
   lm: stubNamespace('lm'), chat: stubNamespace('chat'),
 };
 vscode.default = vscode;
-for (const n of MORE_API_NAMES) if (!(n in vscode)) vscode[n] = stubClass();
+// Every known API name is a real own property up front: bundler helpers (__importStar, esbuild's __toESM, webpack's
+// interop) copy the module's own keys once, so a name only conjured on first access by the facade below would be
+// missing from the copy and `class X extends code.CallHierarchyItem` would fail with "Class extends value undefined".
+for (const n of [...MORE_API_NAMES, ...EXTRA_API_NAMES]) if (!(n in vscode)) vscode[n] = stubClass();
 const reportedMissing = new Set();
 function facade(label, target) {
   return new Proxy(target, {
@@ -948,7 +1243,9 @@ function nls(dir, value) {
 function loadExtensions(root) {
   const found = [];
   let folders = [];
-  try { folders = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(root, d.name)); } catch (_) { return found; }
+  // Symlinked folders count too (an extension linked in for development), as in VS Code.
+  const isFolder = (d) => d.isDirectory() || (d.isSymbolicLink() && (() => { try { return fs.statSync(path.join(root, d.name)).isDirectory(); } catch (_) { return false; } })());
+  try { folders = fs.readdirSync(root, { withFileTypes: true }).filter((d) => !d.name.startsWith('.') && isFolder(d)).map((d) => path.join(root, d.name)); } catch (_) { return found; }
   for (const dir of folders) {
     try {
       const packageJSON = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
@@ -986,6 +1283,8 @@ async function activate(ext) {
         } else throw error;
       }
       const storage = path.join(state.dataRoot, ext.id);
+      // VS Code guarantees the parent of globalStorageUri/storageUri/logUri exists (Continue mkdirs a child without -p).
+      try { fs.mkdirSync(storage, { recursive: true }); } catch (e) { log('Extension Host', `Could not create ${storage}: ${e.message}`); }
       const workspaceKey = crypto.createHash('sha1').update(state.root || 'none').digest('hex').slice(0, 16);
       const secretStore = new Map();
       const context = {
@@ -1003,7 +1302,9 @@ async function activate(ext) {
       }
       ext.state = 'active'; report(ext, 'active'); scheduleViewsUpdate();
     } catch (error) {
-      ext.state = 'failed'; report(ext, 'failed', String(error && error.message || error));
+      // Some extensions reject with nothing (Go: `return Promise.reject()` when the go binary is missing).
+      const reason = error == null || error === '' ? 'activate() failed without giving a reason; the extension may need a tool that is not installed (see its output channel)' : String(error.message || error);
+      ext.state = 'failed'; report(ext, 'failed', reason);
       log('Extension Host', `Activation of ${ext.id} failed: ${error && error.stack || error}`);
     }
   })();
@@ -1027,7 +1328,8 @@ function workspaceContains(ext) {
 const handlers = {
   async initialize(params) {
     state.root = params.workspaceFolder || null; state.extensionsRoot = params.extensionsRoot; state.dataRoot = params.dataRoot || state.dataRoot; state.settings = params.settings || {};
-    state.extensions = loadExtensions(state.extensionsRoot);
+    state.extensions = loadExtensions(state.extensionsRoot); defaultsCache = null; settingsChanged();
+    env.appRoot = prepareAppRoot(path.join(state.dataRoot, 'app-root'));
     state.started = true;
     const summary = state.extensions.map((e) => ({
       id: e.id, icon: (typeof e.packageJSON.icon === 'string' && /\.(png|jpe?g|svg)$/i.test(e.packageJSON.icon)) ? path.join(e.dir, e.packageJSON.icon) : undefined, name: e.packageJSON.name, displayName: (typeof nls(e.dir, e.packageJSON.displayName) === 'string' && !String(nls(e.dir, e.packageJSON.displayName)).startsWith('%')) ? nls(e.dir, e.packageJSON.displayName) : e.packageJSON.name, version: e.packageJSON.version,
@@ -1051,7 +1353,7 @@ const handlers = {
   },
   async 'documents/save'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isDirty = false; if (typeof p.text === 'string') { doc._text = p.text; doc._lines = null; } emitters.saveDoc.fire(doc); },
   async 'documents/close'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isClosed = true; const tab = makeTab(doc); state.documents.delete(doc.uri.toString()); emitters.closeDoc.fire(doc); fireTabs([], [tab]); },
-  async 'configuration/changed'(p) { state.settings = p.settings || {}; emitters.config.fire({ affectsConfiguration: () => true }); },
+  async 'configuration/changed'(p) { const kind = colorThemeKind(); state.settings = p.settings || {}; settingsChanged(); if (colorThemeKind() !== kind) emitters.theme.fire({ kind: colorThemeKind() }); emitters.config.fire({ affectsConfiguration: () => true }); },
   async 'commands/execute'(p) {
     if (!commandsMap.has(p.command)) await activateByEvent(`onCommand:${p.command}`);
     if (!commandsMap.has(p.command)) throw new Error(`Command '${p.command}' not found`);
@@ -1113,6 +1415,44 @@ const handlers = {
       } catch (e) { log('Extension Host', `Formatting provider failed: ${e.stack || e}`); }
     }
     return { edits: [] };
+  },
+  async 'bridge/getContext'() {
+    const editor = state.activeEditor;
+    const doc = editor && editor.document;
+    const serializeRange = (r) => ({ start: { line: r.start.line, character: r.start.character }, end: { line: r.end.line, character: r.end.character } });
+    const serializeDiag = (d) => ({ range: serializeRange(d.range), severity: (d.severity ?? 0) + 1, message: d.message, source: d.source, code: d.code && typeof d.code === 'object' ? String(d.code.value) : d.code === undefined ? undefined : String(d.code) });
+    return {
+      workspaceRoot: state.root,
+      activeFile: doc ? {
+        uri: doc.uri.toString(),
+        languageId: doc.languageId,
+        version: doc.version,
+        text: doc.getText(),
+        selection: editor.selection ? serializeRange(editor.selection) : null,
+        selectedText: editor.selection ? doc.getText(editor.selection) : '',
+        diagnostics: languages.getDiagnostics(doc.uri).map(serializeDiag),
+      } : null,
+      openFiles: [...state.documents.values()].map((d) => ({ uri: d.uri.toString(), languageId: d.languageId, version: d.version })),
+    };
+  },
+  async 'bridge/getDiagnostics'(p) {
+    const serializeDiag = (d) => ({ range: { start: { line: d.range.start.line, character: d.range.start.character }, end: { line: d.range.end.line, character: d.range.end.character } }, severity: (d.severity ?? 0) + 1, message: d.message, source: d.source, code: d.code && typeof d.code === 'object' ? String(d.code.value) : d.code === undefined ? undefined : String(d.code) });
+    if (p && p.uri) return { diagnostics: languages.getDiagnostics(Uri.parse(p.uri)).map(serializeDiag) };
+    const entries = languages.getDiagnostics().map(([uri, list]) => ({ uri: uri.toString(), diagnostics: list.map(serializeDiag) }));
+    return { entries };
+  },
+  async 'bridge/applyWorkspaceEdit'(p) {
+    const wsEdit = new WorkspaceEdit();
+    for (const change of (p && p.changes) || []) {
+      if (!change.uri) continue;
+      const targetUri = Uri.parse(change.uri);
+      for (const e of change.edits || []) {
+        const range = new Range(e.range.start.line, e.range.start.character, e.range.end.line, e.range.end.character);
+        wsEdit.replace(targetUri, range, e.newText ?? e.text ?? '');
+      }
+    }
+    const applied = await workspace.applyEdit(wsEdit);
+    return { applied: !!applied };
   },
   async shutdown() { await shutdown(); },
 };

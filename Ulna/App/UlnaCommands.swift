@@ -8,11 +8,17 @@ struct UlnaCommands: Commands {
     /// Re-reading the stored JSON here makes every menu pick up a shortcut changed in Settings right away.
     @AppStorage(ShortcutStore.defaultsKey) private var shortcutsJSON = ""
     private var shortcuts: ShortcutMap { ShortcutMap(json: shortcutsJSON) }
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { UpdaterModel.shared.checkForUpdates() }
                 .disabled(!UpdaterModel.shared.canCheck)
+        }
+        CommandGroup(before: .windowList) {
+            Button("Welcome to Ulna") { openWindow(id: "startup") }
+                .keyboardShortcut("1", modifiers: [.command, .shift])
+            Divider()
         }
         CommandGroup(after: .newItem) {
             Button("New File…") { workspace?.beginCreate(isFolder: false) }
@@ -148,6 +154,9 @@ struct UlnaCommands: Commands {
                 .disabled(workspace?.activeDocument == nil)
             Button("Quick Fix…") { workspace?.showCodeActions() }
                 .shortcut(.quickFix, in: shortcuts)
+                .disabled(workspace?.activeDocument == nil)
+            Button("Fix Errors with AI") { if let workspace { Task { await IDEBridge.shared.fixActiveErrors(in: workspace) } } }
+                .shortcut(.fixWithAI, in: shortcuts)
                 .disabled(workspace?.activeDocument == nil)
             Button("Format Document") { workspace?.formatDocument() }
                 .shortcut(.formatDocument, in: shortcuts)

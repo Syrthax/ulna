@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UlnaCore
 import UlnaLSP
 @testable import UlnaHost
 
@@ -250,9 +251,134 @@ actor EventLog {
         await client.shutdown()
     }
 
+    /// Each check reproduces how a popular extension failed to activate before (named in the message), so a
+    /// regression reports which behaviour broke: Node APIs removed after Node 22, bundler key copies, VS Code's
+    /// configuration semantics, FileSystemError codes, the storage folder and the quick input controllers.
+    @Test func matchesVSCodeBehaviourPopularExtensionsRelyOn() async throws {
+        let extensions = FileManager.default.temporaryDirectory.appendingPathComponent("ulna-compat2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: extensions) }
+        let folder = extensions.appendingPathComponent("t.compat-1")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let manifest = #"""
+        {"name":"compat","publisher":"t","version":"1","main":"./e.js","activationEvents":["*"],
+         "contributes":{"configuration":{"properties":{
+           "compat.general.tags":{"type":"array","default":["TODO"]},
+           "compat.general.tagGroups":{"type":"object","default":{"FIX":["FIXME"]}},
+           "compat.keywords":{"type":"array"},"compat.flag":{"type":"boolean"},"compat.untyped":{}}}}}
+        """#
+        let code = #"""
+        const check = (ok, what) => { if (!ok) throw new Error(what); };
+        var __importStar = (m) => { if (m && m.__esModule) return m; var r = {}; for (var k in m) if (k !== 'default' && Object.prototype.hasOwnProperty.call(m, k)) r[k] = m[k]; return r; };
+        const code = __importStar(require('vscode'));
+        // biome, redhat.java (vscode-languageclient): subclass API classes from a key copy.
+        class Item extends code.CallHierarchyItem { constructor(...a) { super(...a); } }
+        class Kind extends code.TypeHierarchyItem {}
+        exports.activate = async (context) => {
+          const vscode = require('vscode'); const fs = require('fs'); const path = require('path');
+          const item = new Item(5, 'name', 'detail', vscode.Uri.file('/tmp/x'), new vscode.Range(0, 0, 0, 1), new vscode.Range(0, 0, 0, 1));
+          check(item.name === 'name' && item.kind === 5 && new Kind() instanceof code.TypeHierarchyItem, 'CallHierarchyItem/TypeHierarchyItem');
+          check(code.DocumentHighlightKind.Write === 2 && code.IndentAction.Indent === 1 && code.TaskGroup.Build.id === 'build', 'enums');
+          // rest-client (buffer-equal-constant-time), old npm packages: APIs removed after Node 22.
+          const buffer = require('buffer'); const util = require('util'); const crypto = require('crypto');
+          check(typeof buffer.SlowBuffer === 'function' && buffer.SlowBuffer.prototype, 'SlowBuffer');
+          check(util.isString('a') && !util.isString(1) && util.isFunction(check) && util.isNullOrUndefined(null), 'util.is*');
+          check(fs.F_OK === 0 && fs.R_OK === 4, 'fs access constants');
+          const enc = crypto.createCipher('aes-256-cbc', 'pw'); const ct = Buffer.concat([enc.update('hello'), enc.final()]);
+          const dec = crypto.createDecipher('aes-256-cbc', 'pw'); check(Buffer.concat([dec.update(ct), dec.final()]).toString() === 'hello', 'createCipher');
+          check(ct.toString('hex') === 'b16a546c43a802daf936a7ad6642f5ea', 'createCipher matches OpenSSL EVP_BytesToKey: ' + ct.toString('hex'));
+          // todo-tree: values readable as properties; todo-highlight: type defaults; markdown-all-in-one: core defaults.
+          const general = vscode.workspace.getConfiguration('compat.general');
+          check(general.tags[0] === 'TODO' && general.tagGroups.FIX[0] === 'FIXME', 'configuration properties');
+          check(vscode.workspace.getConfiguration('compat').general.tags.length === 1, 'nested configuration properties');
+          const c = vscode.workspace.getConfiguration('compat');
+          check(Array.isArray(c.get('keywords')) && c.get('flag') === false && c.get('untyped') === null, 'type defaults');
+          check(c.inspect('nobody.registered') && c.inspect('nobody.registered').globalValue === undefined, 'inspect of unknown key');
+          c.get('keywords').push('mutated'); check(c.get('keywords').length === 0, 'defaults are copies');
+          check(vscode.workspace.getConfiguration('search').get('exclude')['**/node_modules'] === true, 'search.exclude default');
+          check(vscode.workspace.getConfiguration().get('editor.tabSize') === 4, 'editor.tabSize default');
+          // ms-python: FileSystemError factories; workspace.fs reports VS Code's codes.
+          check(vscode.FileSystemError.FileIsADirectory('x').code === 'FileIsADirectory' && vscode.FileSystemError.FileNotADirectory().code === 'FileNotADirectory', 'FileSystemError factories');
+          const missing = await vscode.workspace.fs.stat(vscode.Uri.file('/nonexistent/ulna')).then(() => null, (e) => e);
+          check(missing instanceof vscode.FileSystemError && missing.code === 'FileNotFound', 'workspace.fs FileNotFound');
+          // Continue: the parent of globalStorageUri exists.
+          check(fs.existsSync(path.dirname(context.globalStorageUri.fsPath)), 'storage parent folder');
+          check(vscode.workspace.workspaceFile === undefined && vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Dark, 'workspaceFile / activeColorTheme');
+          check(fs.existsSync(path.join(vscode.env.appRoot, 'product.json')), 'env.appRoot');
+          // Quick input controllers resolve through the app's quick pick (answered "Second" below).
+          const qp = vscode.window.createQuickPick(); qp.items = [{ label: 'First' }, { label: 'Sep', kind: vscode.QuickPickItemKind.Separator }, { label: 'Second' }];
+          const accepted = new Promise((resolve) => qp.onDidAccept(() => resolve(qp.selectedItems[0] && qp.selectedItems[0].label)));
+          qp.show(); check(await accepted === 'Second', 'createQuickPick');
+        };
+        """#
+        try manifest.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        try code.write(to: folder.appendingPathComponent("e.js"), atomically: true, encoding: .utf8)
+        guard let node = await NodeLocator.locate(), await NodeLocator.majorVersion(of: node) ?? 0 >= NodeLocator.minimumMajorVersion else { return }
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("ulna-hostdata-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: data) }
+        let picks = LockedBox<[String]>([])
+        let client = ExtensionHostClient(
+            configuration: HostConfiguration(nodeURL: node, scriptURL: Self.script, extensionsRoot: extensions, dataRoot: data, workspaceFolder: nil),
+            requestHandler: { method, params in
+                guard method == "window/showQuickPick" else { return .failure(.methodNotFound(method)) }
+                picks.mutate { $0 = (params?["items"]?.array ?? []).compactMap(\.string) }
+                return .success(.string("Second"))
+            }
+        )
+        let log = EventLog()
+        Task { for await event in client.events { await log.add(event) } }
+        await client.start()
+        let settled = await log.wait(timeout: 20) {
+            if case .extensionStatus("t.compat", let state, _) = $0 { state == "active" || state == "failed" } else { false }
+        }
+        let failure = await log.events.compactMap { event -> String? in
+            if case .extensionStatus("t.compat", "failed", let message) = event { message ?? "failed" } else { nil }
+        }.first
+        #expect(settled)
+        #expect(failure == nil, "compat check failed: \(failure ?? "")")
+        #expect(picks.value == ["First", "Second"], "separators are not offered as choices")
+        await client.shutdown()
+    }
+
     @Test func nodeLocatorFindsNode() async {
         let node = await NodeLocator.locate()
         if let node { #expect(await NodeLocator.majorVersion(of: node) != nil) }
+    }
+
+    @Test func bridgeExposesContextDiagnosticsAndApplyEdit() async throws {
+        let extensions = try installFixture()
+        defer { try? FileManager.default.removeItem(at: extensions) }
+        let requests = LockedBox<[String]>([])
+        guard let (client, log, data) = try await makeClient(extensions: extensions, messages: LockedBox([]), requests: requests) else { return }
+        defer { try? FileManager.default.removeItem(at: data) }
+        await client.start()
+        #expect(await log.wait { if case .state(.running) = $0 { true } else { false } })
+
+        let uri = "file:///tmp/bridge_sample.txt"
+        await client.openDocument(uri: uri, languageId: "plaintext", version: 1, text: "hello world")
+        #expect(await log.wait { if case .diagnostics(_, "fixture", _) = $0 { true } else { false } })
+        await client.send("editor/state", [
+            "uri": .string(uri),
+            "selections": [["anchor": ["line": 0, "character": 0], "active": ["line": 0, "character": 5]]],
+        ])
+        try await Task.sleep(for: .milliseconds(150))
+
+        let context = await client.bridgeContext()
+        #expect(context?.activeFile?.uri == uri)
+        #expect(context?.activeFile?.selectedText == "hello")
+        #expect(context?.activeFile?.diagnostics.first?.message == "saw 11 chars")
+
+        let diagnostics = await client.bridgeDiagnostics(uri: uri)
+        #expect(diagnostics[uri]?.first?.message == "saw 11 chars")
+
+        let edit = WorkspaceEdit(changes: [
+            URL(fileURLWithPath: "/tmp/bridge_sample.txt"): [
+                TextEdit(range: TextSpan(start: TextPosition(line: 0, character: 0), end: TextPosition(line: 0, character: 5)), newText: "hi"),
+            ],
+        ])
+        let applied = await client.applyWorkspaceEdit(edit)
+        #expect(applied)
+        #expect(requests.value.contains("editor/applyEdits"))
+        await client.shutdown()
     }
 }
 

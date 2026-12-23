@@ -40,6 +40,7 @@ struct WorkspaceWindow: View {
         .onChange(of: workspace.activeDocument?.id) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
         .modifier(GutterAndSessionObservers(workspace: workspace))
         .onChange(of: workspace.activeDocument?.cursor) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
+        .onChange(of: workspace.activeDocument?.selectionSpan) { _, _ in workspace.extensionHost.editorState(workspace.activeDocument) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             workspace.checkExternalChanges()
             Task { await workspace.git.refresh() }
@@ -141,6 +142,7 @@ struct WorkspaceWindow: View {
                 workspace.reveal(location.file, at: TextPosition(line: location.line - 1, character: (location.column ?? 1) - 1))
             }
         }
+        .siriEditorContext(workspace: workspace, document: workspace.activeDocument)
     }
 
     @ViewBuilder private var editorArea: some View {
@@ -237,6 +239,7 @@ struct WorkspaceWindow: View {
             if let file = defaults.string(forKey: "UlnaOpenFile") { workspace.open(URL(fileURLWithPath: file)) }
             return
         }
+        if workspace.rootURL == nil, StartupLauncher.takePending(into: workspace) { return }
         if workspace.rootURL == nil, !rootPath.isEmpty, FileManager.default.fileExists(atPath: rootPath) {
             workspace.openFolder(URL(fileURLWithPath: rootPath))
         }

@@ -15,8 +15,9 @@ extension EditorController {
 
     /// Starts (or extends) a review. When one is already open the original text stays the baseline, so several
     /// saves in a row read as one change.
-    func beginReview(base: String) {
+    func beginReview(base: String, label: String = "on disk") {
         if reviewBase == nil { reviewBase = base }
+        reviewBar.sourceLabel = label
         refreshReview()
     }
 
@@ -150,6 +151,7 @@ extension EditorController {
 final class ReviewBar: NSView {
     var onAccept: (() -> Void)?
     var onUndo: (() -> Void)?
+    var sourceLabel = "on disk"
     private let label = NSTextField(labelWithString: "")
     private let glass = NSGlassEffectView()
 
@@ -178,7 +180,8 @@ final class ReviewBar: NSView {
     required init?(coder: NSCoder) { nil }
 
     func update(changes: Int) {
-        label.stringValue = changes == 1 ? "1 change on disk" : "\(changes) changes on disk"
+        let noun = changes == 1 ? "change" : "changes"
+        label.stringValue = "\(changes) \(noun) \(sourceLabel)"
         setFrameSize(fittingSize)
     }
 

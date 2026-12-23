@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import SwiftUI
 import UlnaCore
@@ -12,6 +13,14 @@ struct UlnaApp: App {
     }
 
     var body: some Scene {
+        // Declared first so a launch with nothing to restore shows only this, like Xcode's start window.
+        Window("Welcome to Ulna", id: "startup") {
+            StartupView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .windowBackgroundDragBehavior(.enabled)
+
         WindowGroup(id: "workspace") {
             WorkspaceWindow()
         }
@@ -37,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         PreferencesObserver.shared.start()
         CrashReporter.shared.start()
+        IDEShortcutsProvider.updateAppShortcutParameters()
         #if DEBUG
         DebugSnapshot.scheduleIfRequested()
         DebugSnapshot.scheduleScenarioIfRequested()
@@ -75,4 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func application(
+        _ application: NSApplication,
+        continue userActivity: NSUserActivity,
+        restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        guard userActivity.activityType == EditorContextActivity.activityType,
+              let path = userActivity.userInfo?["filePath"] as? String else {
+            return false
+        }
+        return IDEBridge.shared.openFile(URL(fileURLWithPath: path)) != nil
+    }
 }
