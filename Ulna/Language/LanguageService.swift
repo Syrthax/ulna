@@ -121,6 +121,10 @@ final class LanguageService {
 
     // MARK: - Features
 
+    func inlayHints(_ document: EditorDocument, in span: TextSpan) async -> [InlayHint] {
+        await withServer(document) { await $0.inlayHints(document.url, in: span) } ?? []
+    }
+
     func hover(_ document: EditorDocument, at position: TextPosition) async -> String? {
         await withServer(document) { await $0.hover(document.url, at: position) } ?? nil
     }

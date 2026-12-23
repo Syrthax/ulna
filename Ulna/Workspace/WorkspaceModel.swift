@@ -72,6 +72,7 @@ final class WorkspaceModel {
     @ObservationIgnored var discardUnsavedInSession = false
 
     @ObservationIgnored var blameTask: Task<Void, Never>?
+    @ObservationIgnored var inlayTask: Task<Void, Never>?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: FileSystemWatcher?
     @ObservationIgnored private var indexDebounce: Task<Void, Never>?

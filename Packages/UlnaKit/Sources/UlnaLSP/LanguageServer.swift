@@ -253,6 +253,16 @@ public actor LanguageServer {
     }
 
     /// Whether the server declared a capability (`true`, or an options object). Unknown or `false` means no.
+    /// Inlay hints (parameter names, inferred types) for a range of the file.
+    public func inlayHints(_ url: URL, in span: TextSpan) async -> [InlayHint] {
+        guard supports("inlayHintProvider") else { return [] }
+        guard let result = await request("textDocument/inlayHint", [
+            "textDocument": ["uri": .string(url.absoluteString)],
+            "range": ["start": span.start.json, "end": span.end.json],
+        ], timeout: .seconds(5)) else { return [] }
+        return InlayHint.parse(result)
+    }
+
     public func supports(_ provider: String) -> Bool {
         guard let value = capabilities[provider] else { return false }
         if let flag = value.bool { return flag }
@@ -542,6 +552,7 @@ public actor LanguageServer {
                         "symbolKind": ["valueSet": .array((1...26).map { JSONValue.int($0) })],
                     ],
                     "publishDiagnostics": ["versionSupport": true],
+                    "inlayHint": ["dynamicRegistration": false],
                 ],
             ],
         ]

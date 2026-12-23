@@ -17,6 +17,7 @@ enum Preferences {
         static let lineNumbers = "editor.lineNumbers"
         static let breadcrumbs = "editor.breadcrumbs"
         static let inlineBlame = "editor.inlineBlame"
+        static let inlayHints = "editor.inlayHints"
         static let formatOnSave = "editor.formatOnSave"
         static let wordWrap = "editor.wordWrap"
         static let hoverInfo = "editor.hoverInfo"
@@ -56,6 +57,7 @@ enum Preferences {
         Key.lineNumbers: true,
         Key.breadcrumbs: true,
         Key.inlineBlame: true,
+        Key.inlayHints: true,
         Key.formatOnSave: false,
         Key.wordWrap: true,
         Key.hoverInfo: true,
@@ -86,6 +88,7 @@ enum Preferences {
     static var autoInstallServers: Bool { store.bool(forKey: Key.autoInstallServers) }
     static var lineNumbers: Bool { store.bool(forKey: Key.lineNumbers) }
     static var inlineBlame: Bool { store.bool(forKey: Key.inlineBlame) }
+    static var inlayHints: Bool { store.bool(forKey: Key.inlayHints) }
     static var formatOnSave: Bool { store.bool(forKey: Key.formatOnSave) }
     static var wordWrap: Bool { store.bool(forKey: Key.wordWrap) }
     static var hoverInfo: Bool { store.bool(forKey: Key.hoverInfo) }

@@ -68,6 +68,30 @@ struct ClangdIntegrationTests {
         #expect(await server.state == .stopped)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func inlayHintsNameParameters() async throws {
+        guard let config = ServerRegistry.config(for: LanguageID("c"), path: Self.clangdPath) else {
+            Issue.record("clangd not found; skipping")
+            return
+        }
+        let (root, file) = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let text = "int area(int width, int height) { return width * height; }\nint main(void) { return area(3, 4); }\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let server = LanguageServer(config: config, root: root, environment: ProcessInfo.processInfo.environment)
+        await server.start()
+        defer { Task { await server.stop() } }
+        await server.open(file, languageID: LanguageID("c"), version: 1, text: text)
+        var hints: [InlayHint] = []
+        for _ in 0..<20 where hints.isEmpty {
+            hints = await server.inlayHints(file, in: TextSpan(start: TextPosition(line: 0, character: 0), end: TextPosition(line: 2, character: 0)))
+            if hints.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
+        }
+        let labels = hints.map(\.label)
+        #expect(labels.contains { $0.hasPrefix("width") } && labels.contains { $0.hasPrefix("height") }, "got \(labels)")
+        #expect(hints.first { $0.label.hasPrefix("width") }?.position == TextPosition(line: 1, character: 29))
+    }
+
     @Test func missingExecutableFailsGracefully() async {
         let config = ServerConfig(id: "nope", name: "Nope", languages: [LanguageID("c")],
                                   executable: URL(fileURLWithPath: "/nonexistent/server"))

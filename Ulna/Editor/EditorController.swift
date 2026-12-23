@@ -403,6 +403,11 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         highlighter?.invalidateAll()
     }
 
+    func textView(_ textView: NSTextView, shouldChangeTypingAttributes oldTypingAttributes: [String: Any] = [:],
+                  toAttributes newTypingAttributes: [NSAttributedString.Key: Any] = [:]) -> [NSAttributedString.Key: Any] {
+        sanitizedTypingAttributes(newTypingAttributes)
+    }
+
     func textViewDidChangeSelection(_ notification: Notification) {
         let selected = textView.selectedRange()
         let position = lineIndex.position(at: selected.location)

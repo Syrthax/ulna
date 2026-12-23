@@ -267,6 +267,7 @@ private struct GutterAndSessionObservers: ViewModifier {
             .onChange(of: workspace.activeDocument?.id) { _, _ in
                 workspace.refreshGutters(fetchBase: false)
                 workspace.updateBlame()
+                workspace.updateInlayHints()
                 workspace.scheduleSessionSave()
             }
             .onChange(of: workspace.git.revision) { _, _ in
@@ -274,7 +275,10 @@ private struct GutterAndSessionObservers: ViewModifier {
                 workspace.updateBlame()
             }
             .onChange(of: workspace.activeDocument?.cursor.line) { _, _ in workspace.updateBlame() }
-            .onChange(of: workspace.activeDocument?.version) { _, _ in workspace.updateBlame() }
+            .onChange(of: workspace.activeDocument?.version) { _, _ in
+                workspace.updateBlame()
+                workspace.updateInlayHints()
+            }
             .onChange(of: workspace.git.availability) { _, _ in workspace.refreshGutters() }
             .onChange(of: workspace.sidebarMode) { _, _ in workspace.scheduleSessionSave() }
     }

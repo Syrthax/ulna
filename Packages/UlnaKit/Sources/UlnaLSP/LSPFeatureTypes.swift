@@ -314,3 +314,42 @@ public struct RenameTarget: Sendable, Hashable {
         }
     }
 }
+
+// MARK: - Inlay hints
+
+/// A label drawn inside the code: a parameter name before an argument, an inferred type after a name.
+public struct InlayHint: Sendable, Hashable {
+    public enum Kind: Int, Sendable { case type = 1, parameter = 2 }
+    public var position: TextPosition
+    public var label: String
+    public var kind: Kind?
+    public var paddingLeft: Bool
+    public var paddingRight: Bool
+
+    public init(position: TextPosition, label: String, kind: Kind?, paddingLeft: Bool, paddingRight: Bool) {
+        self.position = position
+        self.label = label
+        self.kind = kind
+        self.paddingLeft = paddingLeft
+        self.paddingRight = paddingRight
+    }
+
+    /// `InlayHint[]`; labels may be a string or parts. Empty and absurdly long labels are dropped.
+    public static func parse(_ json: JSONValue) -> [InlayHint] {
+        (json.array ?? []).prefix(5000).compactMap { entry in
+            guard let position = TextPosition(json: entry["position"]) else { return nil }
+            let label: String
+            if let text = entry["label"]?.string {
+                label = text
+            } else {
+                label = (entry["label"]?.array ?? []).compactMap { $0["value"]?.string }.joined()
+            }
+            let trimmed = label.trimmingCharacters(in: .newlines)
+            guard !trimmed.isEmpty, trimmed.count <= 80 else { return nil }
+            return InlayHint(
+                position: position, label: trimmed, kind: entry["kind"]?.int.flatMap(Kind.init(rawValue:)),
+                paddingLeft: entry["paddingLeft"]?.bool ?? false, paddingRight: entry["paddingRight"]?.bool ?? false
+            )
+        }
+    }
+}

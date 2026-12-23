@@ -1,4 +1,5 @@
 import Foundation
+import UlnaCore
 
 /// Inline git blame for the caret's line, fetched after the caret settles.
 extension WorkspaceModel {
@@ -19,6 +20,35 @@ extension WorkspaceModel {
             let blame = await self.git.blame(document.url, line: line, text: document.text)
             guard !Task.isCancelled, document.cursor.line == line else { return }
             document.editor.blameAnnotation = blame.map { (line, $0.annotation()) }
+        }
+    }
+}
+
+/// Inlay hints for the active file, refreshed after typing pauses (the kerned room moves with the text meanwhile).
+extension WorkspaceModel {
+    func updateInlayHints() {
+        inlayTask?.cancel()
+        guard let document = activeDocument, document.language != .plaintext else { return }
+        guard Preferences.inlayHints else {
+            document.editor.clearInlayHints()
+            return
+        }
+        let version = document.version
+        inlayTask = Task { [weak self, weak document] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self, let document, let service = self.language else { return }
+            let editor = document.editor
+            let lines = editor.lineIndex.lineCount
+            // Very long files: only around what's on screen.
+            let caret = document.cursor.line
+            let first = lines > 6000 ? max(caret - 1500, 0) : 0
+            let last = lines > 6000 ? min(caret + 1500, lines - 1) : lines - 1
+            let hints = await service.inlayHints(document, in: TextSpan(
+                start: TextPosition(line: first, character: 0), end: TextPosition(line: last + 1, character: 0)
+            ))
+            // Positions only match the text they were computed for.
+            guard !Task.isCancelled, document.version == version else { return }
+            editor.applyInlayHints(hints)
         }
     }
 }

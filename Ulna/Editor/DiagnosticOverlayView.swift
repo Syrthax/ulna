@@ -57,6 +57,7 @@ final class DiagnosticOverlayView: NSView {
         drawBrackets(controller, layoutManager, origin: origin, visible: visible)
         drawFoldMarkers(controller, layoutManager, origin: origin, visible: visible)
         drawBlame(controller, layoutManager, origin: origin, visible: visible)
+        drawInlayHints(controller, layoutManager, origin: origin, visible: visible)
 
         for diagnostic in diagnostics.prefix(2000) where diagnostic.severity != .hint && !diagnostics.isEmpty {
             var range = index.nsRange(of: diagnostic.range)
