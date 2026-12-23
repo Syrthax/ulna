@@ -23,6 +23,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Split editor** (⌘\ or *Open to the Side*), **breadcrumbs** with the symbols around the caret, **sticky scroll**, and **inline git blame** for the current line.
 - **Minimap** at the right edge: the whole file in its syntax colours, with problems and find matches marked; click or drag to scroll.
 - **Tasks**: *Run Task…* and ⇧⌘B for `.vscode/tasks.json`, package.json scripts, Makefile targets, Cargo, SwiftPM and Go.
+- **Testing sidebar**: SwiftPM, pytest, Go, Cargo, Jest and Vitest tests listed and run one, a group or all at a time, with pass/fail per test.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements

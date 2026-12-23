@@ -23,6 +23,8 @@ enum PaletteCommands {
             PaletteCommand(id: "view.explorer", title: "View: Show Explorer", symbol: "doc.on.doc", shortcut: ShortcutStore.display(.showExplorer)),
             PaletteCommand(id: "view.extensions", title: "Extensions: Show Marketplace", symbol: "puzzlepiece.extension", shortcut: ShortcutStore.display(.showExtensions)),
             PaletteCommand(id: "view.debug", title: "Debug: Show Run and Debug", symbol: "ladybug", shortcut: ShortcutStore.display(.showDebug)),
+            PaletteCommand(id: "view.testing", title: "Testing: Show Tests", symbol: "testtube.2", shortcut: ""),
+            PaletteCommand(id: "test.runAll", title: "Testing: Run All Tests", symbol: "play.diamond", shortcut: ""),
             PaletteCommand(id: "tasks.run", title: "Tasks: Run Task…", symbol: "play.rectangle", shortcut: ShortcutStore.display(.runTask)),
             PaletteCommand(id: "tasks.build", title: "Tasks: Run Build Task", symbol: "hammer", shortcut: ShortcutStore.display(.runBuildTask)),
             PaletteCommand(id: "file.history", title: "File: Local History…", symbol: "clock.arrow.circlepath", shortcut: ""),
@@ -123,6 +125,11 @@ enum PaletteCommands {
         case "view.explorer": workspace.sidebarMode = .files
         case "view.extensions": workspace.sidebarMode = .extensions
         case "view.debug": workspace.sidebarMode = .debug
+        case "view.testing": workspace.sidebarMode = .testing
+        case "test.runAll":
+            workspace.sidebarMode = .testing
+            workspace.testing.setRoot(workspace.rootURL)
+            workspace.testing.runAll()
         case "view.split": workspace.toggleSplit()
         case "file.history": workspace.showLocalHistory()
         case "tasks.run": workspace.showTasks()

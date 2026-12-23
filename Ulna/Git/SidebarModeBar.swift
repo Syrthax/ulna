@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SidebarMode: String, CaseIterable, Identifiable {
-    case files, search, git, extensions, debug
+    case files, search, git, testing, extensions, debug
     /// An extension's own sidebar container (chosen from the toolbar, not the bar below).
     case container
     var id: String { rawValue }
@@ -11,6 +11,7 @@ enum SidebarMode: String, CaseIterable, Identifiable {
         case .files: "Explorer"
         case .search: "Search"
         case .git: "Source Control"
+        case .testing: "Testing"
         case .extensions: "Extensions"
         case .debug: "Run & Debug"
         case .container: "Extension"
@@ -39,11 +40,12 @@ struct SidebarModeBar: View {
         Item(mode: .files, help: "Explorer (⇧⌘E)", id: "sidebar.mode.files"),
         Item(mode: .search, help: "Search (⇧⌘F)", id: "sidebar.mode.search"),
         Item(mode: .git, help: "Source Control (⌃⇧G)", id: "sidebar.mode.git"),
+        Item(mode: .testing, help: "Testing", id: "sidebar.mode.testing"),
         Item(mode: .extensions, help: "Extensions (⇧⌘X)", id: "sidebar.mode.extensions"),
         Item(mode: .debug, help: "Run & Debug (⇧⌘D)", id: "sidebar.mode.debug"),
     ]
 
-    private static let segment: CGFloat = 40
+    private static let segment: CGFloat = 38
     private static let height: CGFloat = 32
     private static let inset: CGFloat = 3
 
@@ -99,6 +101,7 @@ struct SidebarModeBar: View {
             switch item.mode {
             case .git: GitLogo().frame(width: 17, height: 17)
             case .search: Image(systemName: "magnifyingglass").font(.system(size: 14))
+            case .testing: Image(systemName: "testtube.2").font(.system(size: 14))
             case .extensions: Image(systemName: "puzzlepiece.extension").font(.system(size: 14))
             case .debug: Image(systemName: "ladybug").font(.system(size: 14))
             default: Image(systemName: "doc.on.doc").font(.system(size: 14))

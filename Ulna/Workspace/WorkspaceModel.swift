@@ -38,6 +38,7 @@ final class WorkspaceModel {
     let extensionHost = ExtensionHostModel()
     /// Step-through debugging and breakpoints.
     let debug = DebugModel()
+    let testing = TestingModel()
     /// A marketplace extension's page, shown in place of the editor while set.
     var extensionDetail: MarketplaceExtension?
     /// What the sidebar shows: the file explorer or source control.

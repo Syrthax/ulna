@@ -80,6 +80,7 @@ struct WorkspaceWindow: View {
             case .files: filesSidebar
             case .search: SearchSidebarView(workspace: workspace, model: workspace.search)
             case .git: GitSidebarView(workspace: workspace, git: workspace.git)
+            case .testing: TestingSidebarView(workspace: workspace, model: workspace.testing)
             case .extensions: ExtensionsSidebarView(model: ExtensionsModel.shared, workspace: workspace)
             case .debug: DebugSidebarView(workspace: workspace, host: workspace.extensionHost)
             case .container:

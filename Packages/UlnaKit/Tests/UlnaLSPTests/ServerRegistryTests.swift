@@ -23,3 +23,20 @@ import UlnaCore
         #expect(ServerRegistry.config(for: LanguageID(rawValue: "typescript"), path: "")?.name == "TypeScript")
     }
 }
+
+@Suite struct RustupStubTests {
+    @Test func stubWithoutComponentIsMissing() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("ulna-rustup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bin = home.appendingPathComponent(".cargo/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let toolchainBin = home.appendingPathComponent(".rustup/toolchains/stable-aarch64-apple-darwin/bin")
+        try FileManager.default.createDirectory(at: toolchainBin, withIntermediateDirectories: true)
+        let stub = bin.appendingPathComponent("rust-analyzer")
+        #expect(!ServerRegistry.rustupHas("rust-analyzer", stub: stub))
+        let real = toolchainBin.appendingPathComponent("rust-analyzer")
+        try "#!/bin/sh\n".write(to: real, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: real.path)
+        #expect(ServerRegistry.rustupHas("rust-analyzer", stub: stub))
+    }
+}

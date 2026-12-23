@@ -181,9 +181,24 @@ public enum ServerRegistry {
     }
 
     private static func locate(_ candidate: Candidate, path: String) -> URL? {
-        if let url = ShellEnvironment.which(candidate.executable, path: path) { return url }
+        if let url = ShellEnvironment.which(candidate.executable, path: path) {
+            // A rustup stub runs only if some toolchain has the component; otherwise it exits at once with
+            // "Unknown binary", which would look like a crashing server instead of a missing one.
+            if url.resolvingSymlinksInPath().lastPathComponent == "rustup", !rustupHas(candidate.executable, stub: url) { return nil }
+            return url
+        }
         guard candidate.viaXcrun else { return nil }
         return xcrunFind(candidate.executable)
+    }
+
+    /// Whether any rustup toolchain has `tool` (RUSTUP_HOME, else `~/.rustup` beside the stub's `.cargo`).
+    static func rustupHas(_ tool: String, stub: URL) -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        let home = environment["RUSTUP_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? stub.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".rustup")
+        let toolchains = home.appendingPathComponent("toolchains")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: toolchains.path)) ?? []
+        return names.contains { FileManager.default.isExecutableFile(atPath: toolchains.appendingPathComponent("\($0)/bin/\(tool)").path) }
     }
 
     private static let xcrunCache = XcrunCache()
