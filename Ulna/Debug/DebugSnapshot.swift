@@ -36,6 +36,34 @@ enum DebugSnapshot {
         }
     }
 
+    /// Debug builds: drive features without UI scripting (which can reach other running copies of Ulna).
+    /// `-UlnaDebugBreakpoints 9,12` sets breakpoints in the active file, `-UlnaDebugStart YES` starts debugging,
+    /// `-UlnaDebugSplitWith <file>` opens a file to the side, `-UlnaDebugScrollToLine <n>` scrolls, all after
+    /// `-UlnaDebugActionsAfter <s>` seconds (default 6).
+    static func scheduleActionsIfRequested() {
+        let defaults = UserDefaults.standard
+        let after = defaults.double(forKey: "UlnaDebugActionsAfter") > 0 ? defaults.double(forKey: "UlnaDebugActionsAfter") : 6
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            guard let workspace = WorkspaceRegistry.shared.all.first(where: { $0.rootURL != nil }) else { return }
+            if let file = defaults.string(forKey: "UlnaDebugSplitWith"), let active = workspace.activeDocument {
+                workspace.open(URL(fileURLWithPath: file))
+                if let other = workspace.activeDocument, other.id != active.id {
+                    workspace.activate(active)
+                    workspace.openToSide(other)
+                }
+            }
+            if let lines = defaults.string(forKey: "UlnaDebugBreakpoints"), let document = workspace.activeDocument {
+                for line in lines.split(separator: ",").compactMap({ Int($0) }) {
+                    workspace.debug.toggleBreakpoint(document.url, line: line - 1)
+                }
+            }
+            if defaults.integer(forKey: "UlnaDebugScrollToLine") > 0 {
+                workspace.activeDocument?.editor.goTo(line: defaults.integer(forKey: "UlnaDebugScrollToLine"))
+            }
+            if defaults.bool(forKey: "UlnaDebugStart") { workspace.startOrContinueDebugging() }
+        }
+    }
+
     /// `CGWindowListCreateImage` is unavailable to Swift in new SDKs but still exported; debug use only.
     private static func windowImage(_ number: Int) -> CGImage? {
         typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?

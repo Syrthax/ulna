@@ -94,9 +94,12 @@ extension DiagnosticOverlayView {
         storage.enumerateAttribute(.ulnaInlayHint, in: NSRange(location: start, length: end - start)) { value, range, _ in
             guard let label = value as? InlayLabel else { return }
             for charRange in (0..<range.length).map({ NSRange(location: range.location + $0, length: 1) }) {
+                // TextKit reports a kerned character's frame (and the caret after it) part-way into the kern, so
+                // measure from where the character starts plus its own unkerned width: the room begins there.
                 guard let rect = rects(for: charRange, controller, layout, origin: origin).first else { continue }
-                // The character's frame includes the kern; the room is its trailing `width` points.
-                let room = NSRect(x: rect.maxX - label.width, y: rect.minY, width: label.width, height: rect.height)
+                let glyph = (storage.string as NSString).substring(with: charRange) as NSString
+                let advance = glyph.size(withAttributes: [.font: controller.theme.font]).width
+                let room = NSRect(x: rect.minX + advance, y: rect.minY, width: label.width, height: rect.height)
                 guard room.intersects(visible) else { continue }
                 let pill = room.insetBy(dx: 2, dy: max((rect.height - font.pointSize - 6) / 2, 1))
                 NSColor.labelColor.withAlphaComponent(0.07).setFill()

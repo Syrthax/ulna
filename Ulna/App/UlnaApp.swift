@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         DebugSnapshot.scheduleIfRequested()
         DebugSnapshot.scheduleScenarioIfRequested()
+        DebugSnapshot.scheduleActionsIfRequested()
         #endif
     }
 
