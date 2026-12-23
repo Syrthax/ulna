@@ -21,6 +21,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Run & Debug** sidebar: debug, run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
 - **Local history**: every save is kept outside the project; *Local History…* on a tab shows past versions and restores one as a reviewable change.
 - **Split editor** (⌘\ or *Open to the Side*), **breadcrumbs** with the symbols around the caret, **sticky scroll**, and **inline git blame** for the current line.
+- **Tasks**: *Run Task…* and ⇧⌘B for `.vscode/tasks.json`, package.json scripts, Makefile targets, Cargo, SwiftPM and Go.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements
@@ -57,7 +58,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 
 ## Limitations
 
-- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations and code lenses from extensions are not drawn yet.
+- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, the tasks API, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations and code lenses from extensions are not drawn yet.
 - Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
 - The debugger covers C, C++, Objective-C, Swift, Rust and Python; debug adapters contributed by extensions are not used yet, and programs can't read standard input while debugging.
 - Source Control has no diff view yet: clicking a changed file opens it.

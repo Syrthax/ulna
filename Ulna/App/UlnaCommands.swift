@@ -209,6 +209,12 @@ struct UlnaCommands: Commands {
             Button("Run File") { workspace?.runActiveFile() }
                 .shortcut(.runFile, in: shortcuts)
                 .disabled(workspace?.canRunActiveFile != true)
+            Button("Run Task…") { workspace?.showTasks() }
+                .shortcut(.runTask, in: shortcuts)
+                .disabled(workspace?.rootURL == nil)
+            Button("Run Build Task") { workspace?.runBuildTask() }
+                .shortcut(.runBuildTask, in: shortcuts)
+                .disabled(workspace?.rootURL == nil)
             Button("Stop Running") { workspace?.runner.stop() }
                 .shortcut(.stopRunning, in: shortcuts)
                 .disabled(workspace?.runner.phase == .idle || workspace == nil)

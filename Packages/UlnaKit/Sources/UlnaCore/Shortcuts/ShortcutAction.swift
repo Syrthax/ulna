@@ -14,7 +14,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
     // Views
     case toggleProblems, showExplorer, showSourceControl, showExtensions, showDebug, splitEditor
     // Terminal & Run
-    case newTerminal, toggleTerminal, runFile, runSelectedText, stopRunning, clearTerminal
+    case newTerminal, toggleTerminal, runFile, runSelectedText, stopRunning, clearTerminal, runTask, runBuildTask
     // Debug
     case startDebugging, stopDebugging, restartDebugging, toggleBreakpoint, stepOver, stepInto, stepOut, pauseDebugging
     // Git
@@ -39,7 +39,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .fold, .unfold, .foldAll, .unfoldAll, .nextChange, .previousChange, .wordWrap, .renameSymbol, .quickFix, .fixWithAI,
              .formatDocument, .signatureHelp: .code
         case .toggleProblems, .showExplorer, .showSourceControl, .showExtensions, .showDebug, .splitEditor: .views
-        case .newTerminal, .toggleTerminal, .runFile, .runSelectedText, .stopRunning, .clearTerminal: .terminal
+        case .newTerminal, .toggleTerminal, .runFile, .runSelectedText, .stopRunning, .clearTerminal, .runTask, .runBuildTask: .terminal
         case .startDebugging, .stopDebugging, .restartDebugging, .toggleBreakpoint, .stepOver, .stepInto, .stepOut, .pauseDebugging: .debug
         case .gitFetch, .gitPull, .gitPush: .git
         case .commandPalette, .goToLine, .goToDefinition, .goToTypeDefinition, .goToImplementation, .findReferences,
@@ -98,6 +98,8 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .runSelectedText: "Run Selected Text"
         case .stopRunning: "Stop Running"
         case .clearTerminal: "Clear Terminal"
+        case .runTask: "Run Task…"
+        case .runBuildTask: "Run Build Task"
         case .startDebugging: "Start Debugging / Continue"
         case .stopDebugging: "Stop Debugging"
         case .restartDebugging: "Restart Debugging"
@@ -172,6 +174,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .runFile: return KeyShortcut("r", cmd)
         case .stopRunning: return KeyShortcut(".", cmd)
         case .clearTerminal: return KeyShortcut("k", [cmd, opt])
+        case .runBuildTask: return KeyShortcut("b", [cmd, shf])
         case .startDebugging: return KeyShortcut("f5")
         case .stopDebugging: return KeyShortcut("f5", shf)
         case .restartDebugging: return KeyShortcut("f5", [cmd, shf])
@@ -191,7 +194,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .navigateForward: return KeyShortcut("-", [ctl, shf])
         case .nextEditor: return KeyShortcut("]", [cmd, shf])
         case .previousEditor: return KeyShortcut("[", [cmd, shf])
-        case .revertFile, .foldAll, .unfoldAll, .runSelectedText, .gitFetch, .gitPull, .gitPush, .goToTypeDefinition: return nil
+        case .revertFile, .foldAll, .unfoldAll, .runSelectedText, .runTask, .gitFetch, .gitPull, .gitPush, .goToTypeDefinition: return nil
         }
     }
 }

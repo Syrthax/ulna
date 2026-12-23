@@ -23,6 +23,8 @@ enum PaletteCommands {
             PaletteCommand(id: "view.explorer", title: "View: Show Explorer", symbol: "doc.on.doc", shortcut: ShortcutStore.display(.showExplorer)),
             PaletteCommand(id: "view.extensions", title: "Extensions: Show Marketplace", symbol: "puzzlepiece.extension", shortcut: ShortcutStore.display(.showExtensions)),
             PaletteCommand(id: "view.debug", title: "Debug: Show Run and Debug", symbol: "ladybug", shortcut: ShortcutStore.display(.showDebug)),
+            PaletteCommand(id: "tasks.run", title: "Tasks: Run Task…", symbol: "play.rectangle", shortcut: ShortcutStore.display(.runTask)),
+            PaletteCommand(id: "tasks.build", title: "Tasks: Run Build Task", symbol: "hammer", shortcut: ShortcutStore.display(.runBuildTask)),
             PaletteCommand(id: "file.history", title: "File: Local History…", symbol: "clock.arrow.circlepath", shortcut: ""),
             PaletteCommand(id: "view.split", title: "View: Split Editor / Join Editors", symbol: "rectangle.split.2x1", shortcut: ShortcutStore.display(.splitEditor)),
             PaletteCommand(id: "debug.start", title: "Debug: Start Debugging / Continue", symbol: "ladybug.fill", shortcut: ShortcutStore.display(.startDebugging)),
@@ -121,6 +123,8 @@ enum PaletteCommands {
         case "view.debug": workspace.sidebarMode = .debug
         case "view.split": workspace.toggleSplit()
         case "file.history": workspace.showLocalHistory()
+        case "tasks.run": workspace.showTasks()
+        case "tasks.build": workspace.runBuildTask()
         case "debug.start": workspace.startOrContinueDebugging()
         case "debug.stop": workspace.debug.stop()
         case "debug.toggleBreakpoint": workspace.toggleBreakpointAtCaret()
