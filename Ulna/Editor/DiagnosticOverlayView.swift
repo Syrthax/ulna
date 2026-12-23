@@ -56,6 +56,7 @@ final class DiagnosticOverlayView: NSView {
         drawSelections(controller, layoutManager, origin: origin, visible: visible)
         drawBrackets(controller, layoutManager, origin: origin, visible: visible)
         drawFoldMarkers(controller, layoutManager, origin: origin, visible: visible)
+        drawBlame(controller, layoutManager, origin: origin, visible: visible)
 
         for diagnostic in diagnostics.prefix(2000) where diagnostic.severity != .hint && !diagnostics.isEmpty {
             var range = index.nsRange(of: diagnostic.range)
@@ -89,6 +90,29 @@ final class DiagnosticOverlayView: NSView {
         guard rect.intersects(visible) else { return }
         NSColor.systemGreen.withAlphaComponent(0.16).setFill()
         rect.fill()
+    }
+
+    // MARK: - Blame
+
+    /// "Author, 3 days ago • summary" after the caret line's text, in a faint colour.
+    private func drawBlame(_ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint, visible: NSRect) {
+        guard let blame = controller.blameAnnotation else { return }
+        let index = controller.lineIndex
+        guard blame.line < index.lineCount else { return }
+        let content = index.contentRange(ofLine: blame.line)
+        let end = NSRange(location: NSMaxRange(content), length: 0)
+        guard let anchor = rects(for: end, controller, layout, origin: origin).last
+                ?? rects(for: content, controller, layout, origin: origin).last else { return }
+        let font = NSFont.systemFont(ofSize: max(controller.theme.font.pointSize - 1.5, 9))
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
+        let text = blame.text as NSString
+        let size = text.size(withAttributes: attributes)
+        let x = anchor.maxX + 28
+        let available = bounds.width - x - 12
+        guard available > 60 else { return }
+        let rect = NSRect(x: x, y: anchor.midY - size.height / 2, width: min(size.width, available), height: size.height)
+        guard rect.intersects(visible) else { return }
+        text.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
 
     // MARK: - Find

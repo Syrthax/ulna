@@ -23,6 +23,8 @@ final class UlnaTextView: NSTextView {
     var onToggleCursor: ((Int) -> Void)?
     /// A click on a fold's "⋯" marker.
     var onFoldMarkerClick: ((NSPoint) -> Bool)?
+    /// The user put the keyboard here (click, Tab into it): the split editor makes this pane active.
+    var onFocus: (() -> Void)?
     private var hoverTracking: NSTrackingArea?
     private var contextOffset: Int?
     /// True while a completion inserts text, so the insertion isn't treated as typing.
@@ -238,6 +240,12 @@ final class UlnaTextView: NSTextView {
         let lines = text.components(separatedBy: "\n")
         let perCursor = lines.count == ranges.count
         onMultiEdit?(ranges.enumerated().map { (range: $1, text: perCursor ? lines[$0] : text) })
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { onFocus?() }
+        return became
     }
 
     override func resignFirstResponder() -> Bool {

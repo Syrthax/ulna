@@ -116,6 +116,15 @@ public struct GitClient: Sendable {
         return text
     }
 
+    /// Who last changed one zero-based line. `contents` is the editor's text, so unsaved edits are accounted for.
+    public func blame(path: String, line: Int, contents: URL) async -> GitBlameLine? {
+        let number = line + 1
+        guard case .success(let text) = await run(
+            ["blame", "--porcelain", "-L", "\(number),\(number)", "--contents", contents.path, "--", path], timeout: 15
+        ) else { return nil }
+        return GitBlameParser.parse(text)
+    }
+
     /// Applies a patch to the index (`cached`) or work tree; `reverse` undoes it. Used for stage, unstage and
     /// discard of single hunks.
     public func applyPatch(_ patch: String, cached: Bool, reverse: Bool) async -> Result<Void, GitFailure> {

@@ -9,6 +9,7 @@ struct WorkspaceWindow: View {
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @FocusState private var fileSearchFocused: Bool
     @Bindable private var account = GitHubAccountModel.shared
+    @AppStorage(Preferences.Key.breadcrumbs) private var showBreadcrumbs = true
 
     private let statusBarInset: CGFloat = 36
 
@@ -168,18 +169,21 @@ struct WorkspaceWindow: View {
                 }
                 if let request = workspace.gitDiff {
                     GitDiffView(workspace: workspace, request: request).id(request.id)
-                } else if let document = workspace.activeDocument {
-                    Group {
-                        if document.isPreviewable, document.viewMode == .preview {
-                            PreviewView(document: document, bottomInset: statusBarInset)
-                        } else {
-                            EditorHost(
-                                document: document, bottomInset: statusBarInset,
-                                diagnostics: workspace.diagnostics(for: document)
-                            )
-                        }
+                } else if let panes = workspace.splitPanes, let active = workspace.activeDocument {
+                    HStack(spacing: 0) {
+                        EditorPane(workspace: workspace, document: panes.left, showBreadcrumbs: showBreadcrumbs,
+                                   bottomInset: statusBarInset, isActive: panes.left.id == active.id)
+                            .id(panes.left.id)
+                        Divider()
+                        EditorPane(workspace: workspace, document: panes.right, showBreadcrumbs: showBreadcrumbs,
+                                   bottomInset: statusBarInset, isActive: panes.right.id == active.id)
+                            .id(panes.right.id)
                     }
-                    .overlay(alignment: .bottom) { StatusBar(document: document, workspace: workspace) }
+                    .overlay(alignment: .bottom) { StatusBar(document: active, workspace: workspace) }
+                } else if let document = workspace.activeDocument {
+                    EditorPane(workspace: workspace, document: document, showBreadcrumbs: showBreadcrumbs,
+                               bottomInset: statusBarInset, isActive: true)
+                        .overlay(alignment: .bottom) { StatusBar(document: document, workspace: workspace) }
                         .id(document.id)
                 } else {
                     EmptyEditorView()
@@ -262,9 +266,15 @@ private struct GutterAndSessionObservers: ViewModifier {
         content
             .onChange(of: workspace.activeDocument?.id) { _, _ in
                 workspace.refreshGutters(fetchBase: false)
+                workspace.updateBlame()
                 workspace.scheduleSessionSave()
             }
-            .onChange(of: workspace.git.revision) { _, _ in workspace.refreshGutters() }
+            .onChange(of: workspace.git.revision) { _, _ in
+                workspace.refreshGutters()
+                workspace.updateBlame()
+            }
+            .onChange(of: workspace.activeDocument?.cursor.line) { _, _ in workspace.updateBlame() }
+            .onChange(of: workspace.activeDocument?.version) { _, _ in workspace.updateBlame() }
             .onChange(of: workspace.git.availability) { _, _ in workspace.refreshGutters() }
             .onChange(of: workspace.sidebarMode) { _, _ in workspace.scheduleSessionSave() }
     }
@@ -336,6 +346,37 @@ private struct FindToolbarItem: View {
             Button("Find in File", systemImage: "magnifyingglass") { workspace.showFind() }
                 .help("Find in File (\(ShortcutStore.display(.findInFile)))")
                 .disabled(workspace.activeDocument == nil)
+        }
+    }
+}
+
+/// One editor: breadcrumbs over the code (or its preview). Twice, side by side, when the editor is split.
+private struct EditorPane: View {
+    let workspace: WorkspaceModel
+    let document: EditorDocument
+    let showBreadcrumbs: Bool
+    let bottomInset: CGFloat
+    let isActive: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if showBreadcrumbs, document.viewMode == .code {
+                BreadcrumbBar(workspace: workspace, document: document).id(document.id)
+            }
+            if document.isPreviewable, document.viewMode == .preview {
+                PreviewView(document: document, bottomInset: bottomInset)
+            } else {
+                EditorHost(
+                    document: document, bottomInset: bottomInset,
+                    diagnostics: workspace.diagnostics(for: document), takesFocus: isActive
+                )
+            }
+        }
+        .overlay(alignment: .top) {
+            // The pane where typing goes is marked with a thin accent line while split.
+            if workspace.isSplit && isActive {
+                Rectangle().fill(Color.accentColor.opacity(0.7)).frame(height: 2).allowsHitTesting(false)
+            }
         }
     }
 }

@@ -52,6 +52,13 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             overlay.needsDisplay = true
         }
     }
+    /// Git blame for the caret's line, drawn faintly after its text.
+    var blameAnnotation: (line: Int, text: String)? {
+        didSet {
+            guard blameAnnotation?.line != oldValue?.line || blameAnnotation?.text != oldValue?.text else { return }
+            overlay.needsDisplay = true
+        }
+    }
     /// A click in the gutter's number area (zero-based line): toggles a breakpoint.
     var onGutterClick: ((Int) -> Void)?
     /// An edit added or removed lines: (edit line, removed line breaks, added line breaks, edit starts at column 0).

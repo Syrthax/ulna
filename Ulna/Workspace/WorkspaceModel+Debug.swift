@@ -14,6 +14,10 @@ extension WorkspaceModel {
     /// Hooks a newly opened document's gutter up to the breakpoints.
     func attachDebugger(to document: EditorDocument) {
         let editor = document.editor
+        editor.textView.onFocus = { [weak self, weak document] in
+            guard let self, let document else { return }
+            self.focusPane(document)
+        }
         editor.onGutterClick = { [weak self, weak document] line in
             guard let self, let document else { return }
             self.debug.toggleBreakpoint(document.url, line: line)

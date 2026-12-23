@@ -205,6 +205,16 @@ final class GitModel {
         return await client.headContent(path: path)
     }
 
+    /// Who last changed a zero-based line, judged against the editor's text (unsaved edits count as uncommitted).
+    /// nil for untracked files and files outside the repository.
+    func blame(_ url: URL, line: Int, text: String) async -> GitBlameLine? {
+        guard let client, let path = relativePath(of: url), !isNewFile(url), text.utf16.count < 4_000_000 else { return nil }
+        let buffer = FileManager.default.temporaryDirectory.appendingPathComponent("UlnaBlame-\(UUID().uuidString)")
+        guard (try? text.write(to: buffer, atomically: false, encoding: .utf8)) != nil else { return nil }
+        defer { try? FileManager.default.removeItem(at: buffer) }
+        return await client.blame(path: path, line: line, contents: buffer)
+    }
+
     /// Whether git considers the file new (so every line counts as added).
     func isNewFile(_ url: URL) -> Bool {
         guard let path = relativePath(of: url), let change = status.changes.first(where: { $0.path == path }) else { return false }

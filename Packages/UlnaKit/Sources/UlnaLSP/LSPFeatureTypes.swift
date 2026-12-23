@@ -215,9 +215,12 @@ public struct SymbolItem: Sendable, Hashable, Identifiable {
     /// Enclosing symbol or container, for display.
     public var container: String?
     public var depth: Int
+    /// The whole symbol, body included (hierarchical symbols only), for "where is the caret".
+    public var range: TextSpan?
 
     public init(id: Int, name: String, detail: String?, kind: SymbolKind, uri: URL?, position: TextPosition,
-                container: String?, depth: Int) {
+                container: String?, depth: Int, range: TextSpan? = nil) {
+        self.range = range
         self.id = id
         self.name = name
         self.detail = detail
@@ -240,19 +243,37 @@ public enum SymbolParser {
                 if let selection = TextSpan(json: entry["selectionRange"]) ?? TextSpan(json: entry["range"]) {
                     items.append(SymbolItem(
                         id: items.count, name: name, detail: entry["detail"]?.string, kind: kind, uri: url,
-                        position: selection.start, container: container, depth: depth
+                        position: selection.start, container: container, depth: depth,
+                        range: TextSpan(json: entry["range"]) ?? selection
                     ))
                     if let children = entry["children"]?.array { walk(children, container: name, depth: depth + 1) }
                 } else if let location = Location(json: entry["location"]) {
                     items.append(SymbolItem(
                         id: items.count, name: name, detail: nil, kind: kind, uri: location.uri,
-                        position: location.range.start, container: entry["containerName"]?.string, depth: depth
+                        position: location.range.start, container: entry["containerName"]?.string, depth: depth,
+                        range: location.range
                     ))
                 }
             }
         }
         walk(json.array ?? [], container: nil, depth: 0)
         return items
+    }
+
+    /// The chain of symbols enclosing `position` (outermost first), from a flattened `documentSymbols` list.
+    /// Flat `SymbolInformation` lists are nested by range containment.
+    public static func path(in symbols: [SymbolItem], at position: TextPosition) -> [SymbolItem] {
+        let containing = symbols.filter { symbol in
+            guard let range = symbol.range else { return false }
+            return range.start <= position && position <= range.end
+        }
+        // Outermost first: wider ranges, then deeper items, win ties in document order.
+        return containing.sorted { lhs, rhs in
+            guard let left = lhs.range, let right = rhs.range else { return lhs.id < rhs.id }
+            if left.start != right.start { return left.start < right.start }
+            if left.end != right.end { return left.end > right.end }
+            return lhs.depth < rhs.depth
+        }
     }
 
     /// `SymbolInformation[] | WorkspaceSymbol[]`.

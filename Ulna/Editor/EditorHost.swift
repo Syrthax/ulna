@@ -8,13 +8,15 @@ struct EditorHost: NSViewRepresentable {
     /// Space kept clear at the bottom so the floating glass status bar never hides the last line.
     var bottomInset: CGFloat = 0
     var diagnostics: [Diagnostic] = []
+    /// Take the keyboard when shown. Only the active pane of a split does.
+    var takesFocus = true
 
     func makeNSView(context: Context) -> EditorContainerView {
         EditorContainerView()
     }
 
     func updateNSView(_ view: EditorContainerView, context: Context) {
-        view.show(document.editor, bottomInset: bottomInset)
+        view.show(document.editor, bottomInset: bottomInset, focus: takesFocus)
         document.editor.applyDiagnostics(diagnostics)
     }
 }
@@ -24,7 +26,7 @@ final class EditorContainerView: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(_ controller: EditorController, bottomInset: CGFloat) {
+    func show(_ controller: EditorController, bottomInset: CGFloat, focus: Bool = true) {
         let scrollView = controller.scrollView
         scrollView.automaticallyAdjustsContentInsets = false
         if scrollView.contentInsets.bottom != bottomInset {
@@ -37,6 +39,6 @@ final class EditorContainerView: NSView {
         addSubview(scrollView)
         current = scrollView
         // Focus after SwiftUI finishes this update pass.
-        DispatchQueue.main.async { [weak controller] in controller?.focus() }
+        if focus { DispatchQueue.main.async { [weak controller] in controller?.focus() } }
     }
 }

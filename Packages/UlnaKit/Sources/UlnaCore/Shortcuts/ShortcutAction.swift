@@ -12,7 +12,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
     // Code
     case fold, unfold, foldAll, unfoldAll, nextChange, previousChange, wordWrap, renameSymbol, quickFix, fixWithAI, formatDocument, signatureHelp
     // Views
-    case toggleProblems, showExplorer, showSourceControl, showExtensions, showDebug
+    case toggleProblems, showExplorer, showSourceControl, showExtensions, showDebug, splitEditor
     // Terminal & Run
     case newTerminal, toggleTerminal, runFile, runSelectedText, stopRunning, clearTerminal
     // Debug
@@ -38,7 +38,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .addNextOccurrence, .selectAllOccurrences, .addCursorAbove, .addCursorBelow, .matchingBracket: .selection
         case .fold, .unfold, .foldAll, .unfoldAll, .nextChange, .previousChange, .wordWrap, .renameSymbol, .quickFix, .fixWithAI,
              .formatDocument, .signatureHelp: .code
-        case .toggleProblems, .showExplorer, .showSourceControl, .showExtensions, .showDebug: .views
+        case .toggleProblems, .showExplorer, .showSourceControl, .showExtensions, .showDebug, .splitEditor: .views
         case .newTerminal, .toggleTerminal, .runFile, .runSelectedText, .stopRunning, .clearTerminal: .terminal
         case .startDebugging, .stopDebugging, .restartDebugging, .toggleBreakpoint, .stepOver, .stepInto, .stepOut, .pauseDebugging: .debug
         case .gitFetch, .gitPull, .gitPush: .git
@@ -91,6 +91,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .showSourceControl: "Show Source Control"
         case .showExtensions: "Show Extensions"
         case .showDebug: "Show Run and Debug"
+        case .splitEditor: "Split Editor"
         case .newTerminal: "New Terminal"
         case .toggleTerminal: "Show / Hide Terminal"
         case .runFile: "Run File"
@@ -165,6 +166,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .showSourceControl: return KeyShortcut("g", [ctl, shf])
         case .showExtensions: return KeyShortcut("x", [cmd, shf])
         case .showDebug: return KeyShortcut("d", [cmd, shf])
+        case .splitEditor: return KeyShortcut("\\", cmd)
         case .newTerminal: return KeyShortcut("`", [ctl, shf])
         case .toggleTerminal: return KeyShortcut("`", ctl)
         case .runFile: return KeyShortcut("r", cmd)

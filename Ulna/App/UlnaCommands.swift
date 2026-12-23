@@ -269,6 +269,9 @@ struct UlnaCommands: Commands {
             Button("Show Run and Debug") { workspace?.sidebarMode = .debug }
                 .shortcut(.showDebug, in: shortcuts)
                 .disabled(workspace == nil)
+            Button(workspace?.isSplit == true ? "Join Editors" : "Split Editor") { workspace?.toggleSplit() }
+                .shortcut(.splitEditor, in: shortcuts)
+                .disabled(workspace?.activeDocument == nil)
             Divider()
             Button("Fetch") { workspace?.git.fetch() }
                 .shortcut(.gitFetch, in: shortcuts)

@@ -23,6 +23,7 @@ enum PaletteCommands {
             PaletteCommand(id: "view.explorer", title: "View: Show Explorer", symbol: "doc.on.doc", shortcut: ShortcutStore.display(.showExplorer)),
             PaletteCommand(id: "view.extensions", title: "Extensions: Show Marketplace", symbol: "puzzlepiece.extension", shortcut: ShortcutStore.display(.showExtensions)),
             PaletteCommand(id: "view.debug", title: "Debug: Show Run and Debug", symbol: "ladybug", shortcut: ShortcutStore.display(.showDebug)),
+            PaletteCommand(id: "view.split", title: "View: Split Editor / Join Editors", symbol: "rectangle.split.2x1", shortcut: ShortcutStore.display(.splitEditor)),
             PaletteCommand(id: "debug.start", title: "Debug: Start Debugging / Continue", symbol: "ladybug.fill", shortcut: ShortcutStore.display(.startDebugging)),
             PaletteCommand(id: "debug.stop", title: "Debug: Stop Debugging", symbol: "stop.fill", shortcut: ShortcutStore.display(.stopDebugging)),
             PaletteCommand(id: "debug.toggleBreakpoint", title: "Debug: Toggle Breakpoint", symbol: "circle.fill", shortcut: ShortcutStore.display(.toggleBreakpoint)),
@@ -117,6 +118,7 @@ enum PaletteCommands {
         case "view.explorer": workspace.sidebarMode = .files
         case "view.extensions": workspace.sidebarMode = .extensions
         case "view.debug": workspace.sidebarMode = .debug
+        case "view.split": workspace.toggleSplit()
         case "debug.start": workspace.startOrContinueDebugging()
         case "debug.stop": workspace.debug.stop()
         case "debug.toggleBreakpoint": workspace.toggleBreakpointAtCaret()

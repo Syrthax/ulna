@@ -137,6 +137,8 @@ private struct EditorSettings: View {
     @AppStorage(Key.suggestOnType) private var suggestOnType = true
     @AppStorage(Key.autoInstallServers) private var autoInstallServers = true
     @AppStorage(Key.lineNumbers) private var lineNumbers = true
+    @AppStorage(Key.breadcrumbs) private var breadcrumbs = true
+    @AppStorage(Key.inlineBlame) private var inlineBlame = true
     @State private var families: [String] = []
 
     var body: some View {
@@ -171,6 +173,8 @@ private struct EditorSettings: View {
                 Toggle("Install language servers automatically", isOn: $autoInstallServers)
                     .help("Downloads the language server for a file's language the first time you open one (needs internet).")
                 Toggle("Show line numbers", isOn: $lineNumbers)
+                Toggle("Show breadcrumbs above the editor", isOn: $breadcrumbs)
+                Toggle("Show who last changed the current line (git blame)", isOn: $inlineBlame)
                 Toggle("Wrap long lines", isOn: $wordWrap)
                     .help("When off, long lines scroll sideways. Toggle with ⌥Z.")
             }

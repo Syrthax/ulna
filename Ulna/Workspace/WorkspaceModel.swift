@@ -9,7 +9,11 @@ import UlnaLSP
 final class WorkspaceModel {
     private(set) var rootURL: URL?
     private(set) var documents: [EditorDocument] = []
-    var activeDocumentID: EditorDocument.ID?
+    var activeDocumentID: EditorDocument.ID? { didSet { splitActiveChanged(from: oldValue) } }
+    /// While the editor is split: the file in the pane that isn't active.
+    var splitOtherID: EditorDocument.ID?
+    /// Whether the active file is in the right pane.
+    var splitActiveOnRight = true
     var palette: PaletteMode?
     var notice: Notice?
     var pendingClose: EditorDocument?
@@ -65,6 +69,7 @@ final class WorkspaceModel {
     /// "Don’t Save" on quit: unsaved text must not come back from the session either.
     @ObservationIgnored var discardUnsavedInSession = false
 
+    @ObservationIgnored var blameTask: Task<Void, Never>?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: FileSystemWatcher?
     @ObservationIgnored private var indexDebounce: Task<Void, Never>?
@@ -276,6 +281,13 @@ final class WorkspaceModel {
 
     func close(_ document: EditorDocument) {
         guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
+        // Closing either side of a split leaves one pane: the file that remains.
+        if let other = splitOtherID, document.id == other || document.id == activeDocumentID {
+            splitOtherID = nil
+            if document.id == activeDocumentID, documents.contains(where: { $0.id == other }) {
+                activeDocumentID = other
+            }
+        }
         documents.remove(at: index)
         gutterTasks[document.id]?.cancel()
         gutterTasks[document.id] = nil
