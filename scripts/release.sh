@@ -110,11 +110,19 @@ if [ -n "$TOOLS" ]; then
     sed -i '' -E "s|length=\"[0-9]+\"|$SIGNATURE|" "$APPCAST_DIR/appcast.xml"
   fi
   # Release notes: docs/release-notes/<version>.html goes into the appcast entry (Sparkle's dialog and Ulna's bell show it).
+  # NOTES_SINCE=<last released version>: every version after it, newest first (for releases that skip versions).
   NOTES="$ROOT/docs/release-notes/$VERSION.html"
   if [ -f "$NOTES" ]; then
-    python3 - "$APPCAST_DIR/appcast.xml" "$NOTES" <<'PY'
-import sys
-path, notes = sys.argv[1], open(sys.argv[2]).read().replace("]]>", "]]]]><![CDATA[>")
+    python3 - "$APPCAST_DIR/appcast.xml" "$ROOT/docs/release-notes" "$VERSION" "${NOTES_SINCE:-}" <<'PY'
+import os, sys
+path, folder, current, since = sys.argv[1:5]
+def key(version): return tuple(int(part) for part in version.split("."))
+versions = [name[:-5] for name in os.listdir(folder) if name.endswith(".html")]
+if since:
+    chosen = sorted((v for v in versions if key(since) < key(v) <= key(current)), key=key, reverse=True)
+else:
+    chosen = [current]
+notes = "\n".join(open(os.path.join(folder, v + ".html")).read() for v in chosen).replace("]]>", "]]]]><![CDATA[>")
 xml = open(path).read()
 if "<description>" not in xml:
     xml = xml.replace("<enclosure", "<description><![CDATA[%s]]></description>\n            <enclosure" % notes, 1)

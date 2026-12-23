@@ -13,7 +13,10 @@
 
 1. Bump `MARKETING_VERSION` (user-visible) and `CURRENT_PROJECT_VERSION` (must only go up: the updater compares it) in `project.yml`.
 2. `scripts/release.sh` builds, signs, verifies, makes the DMG and zip, and writes the appcast into `dist/`.
-3. Tag and publish: `gh release create vX.Y.Z dist/* --title "Ulna X.Y.Z"`. Or push the tag and let `.github/workflows/release.yml` do all of it.
+3. Tag and publish: `gh release create vX.Y.Z dist/* --title "Ulna X.Y.Z"`. Releases are built on a Mac with this script; there is no CI.
+
+When versions were skipped between releases, `NOTES_SINCE=<last released version> scripts/release.sh` puts the notes of every
+version after it into the update, newest first, so people updating see everything they're getting.
 
 ## Signing and notarization
 
@@ -27,7 +30,7 @@ To ship without that warning you need a paid Apple Developer Program membership:
 3. `ULNA_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=ulna-notary scripts/release.sh`
 
 The script re-signs Sparkle's helpers and the bundled Node with the hardened runtime and a timestamp, submits the app and the DMG to
-Apple, and staples the tickets. For CI, add the secrets listed at the top of `release.yml`.
+Apple, and staples the tickets.
 
 ## Updates (Sparkle)
 
