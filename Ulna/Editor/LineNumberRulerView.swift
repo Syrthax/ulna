@@ -38,15 +38,21 @@ final class LineNumberRulerView: NSRulerView {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
-    /// A click on a chevron folds or unfolds that line.
+    /// A click on a chevron folds or unfolds that line; a click on the number toggles a breakpoint.
     override func mouseDown(with event: NSEvent) {
         guard let controller, let textView = clientView as? NSTextView else { return super.mouseDown(with: event) }
         let point = convert(event.locationInWindow, from: nil)
-        guard point.x >= ruleThickness - 24 else { return super.mouseDown(with: event) }
         let inText = textView.convert(point, from: self)
-        let offset = min(textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: inText.y)),
-                         (textView.string as NSString).length)
-        controller.toggleFold(atLine: controller.lineIndex.line(containing: offset))
+        let length = (textView.string as NSString).length
+        // Below the last line there is nothing to toggle.
+        guard inText.y <= textView.bounds.height else { return super.mouseDown(with: event) }
+        let offset = min(textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: inText.y)), length)
+        let line = controller.lineIndex.line(containing: offset)
+        if point.x >= ruleThickness - 24 {
+            if controller.foldState(ofLine: line) != .none { controller.toggleFold(atLine: line); return }
+        }
+        guard let onGutterClick = controller.onGutterClick else { return super.mouseDown(with: event) }
+        onGutterClick(line)
     }
     override var requiredThickness: CGFloat { ruleThickness }
 
@@ -54,7 +60,7 @@ final class LineNumberRulerView: NSRulerView {
     func updateThickness(lineCount: Int) {
         let digits = max(String(lineCount).count, 2)
         let digitWidth = ("8" as NSString).size(withAttributes: [.font: numberFont]).width
-        let wanted = ceil(CGFloat(digits) * digitWidth + 32)
+        let wanted = ceil(CGFloat(digits) * digitWidth + 38)
         if abs(wanted - ruleThickness) > 0.5 { ruleThickness = wanted }
     }
 
@@ -102,6 +108,45 @@ final class LineNumberRulerView: NSRulerView {
         }
     }
 
+    /// A red tag behind the number, like Xcode: solid when bound, hollow when the debugger couldn't place it.
+    private func drawBreakpoint(y: CGFloat, height: CGFloat, verified: Bool) {
+        let rect = NSRect(x: 7, y: y + 1, width: ruleThickness - 13, height: max(height - 2, 10))
+        let path = NSBezierPath()
+        let tip: CGFloat = 5
+        path.move(to: NSPoint(x: rect.minX + 3, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX - tip, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
+        path.line(to: NSPoint(x: rect.maxX - tip, y: rect.maxY))
+        path.line(to: NSPoint(x: rect.minX + 3, y: rect.maxY))
+        path.appendArc(from: NSPoint(x: rect.minX, y: rect.maxY), to: NSPoint(x: rect.minX, y: rect.minY), radius: 3)
+        path.appendArc(from: NSPoint(x: rect.minX, y: rect.minY), to: NSPoint(x: rect.minX + 3, y: rect.minY), radius: 3)
+        path.close()
+        let red = NSColor.systemRed
+        if verified {
+            red.withAlphaComponent(0.85).setFill()
+            path.fill()
+        } else {
+            red.withAlphaComponent(0.7).setStroke()
+            path.lineWidth = 1.2
+            path.stroke()
+        }
+    }
+
+    /// The paused line: a green arrow over the number, like Xcode.
+    private func drawExecutionArrow(y: CGFloat, height: CGFloat) {
+        let rect = NSRect(x: 5, y: y + 1, width: ruleThickness - 9, height: max(height - 2, 10))
+        let path = NSBezierPath()
+        let tip: CGFloat = 6
+        path.move(to: NSPoint(x: rect.minX, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX - tip, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
+        path.line(to: NSPoint(x: rect.maxX - tip, y: rect.maxY))
+        path.line(to: NSPoint(x: rect.minX, y: rect.maxY))
+        path.close()
+        NSColor.systemGreen.withAlphaComponent(0.55).setFill()
+        path.fill()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         theme.background.setFill()
         bounds.intersection(dirtyRect).fill()
@@ -143,8 +188,16 @@ final class LineNumberRulerView: NSRulerView {
                 // Only label the first visual line of each logical line (skip soft-wrapped continuations).
                 guard isFirstFragment else { continue }
 
+                let hasBreakpoint = controller.breakpointLines.contains(line)
+                if hasBreakpoint {
+                    drawBreakpoint(y: y, height: bounds.height, verified: !controller.unverifiedBreakpoints.contains(line))
+                }
+                if controller.executionLine == line { drawExecutionArrow(y: y, height: bounds.height) }
                 let label = "\(line + 1)" as NSString
-                let attributes = line == caretLine ? active : normal
+                var attributes = line == caretLine ? active : normal
+                if hasBreakpoint && !controller.unverifiedBreakpoints.contains(line) || controller.executionLine == line {
+                    attributes[.foregroundColor] = NSColor.white
+                }
                 let size = label.size(withAttributes: attributes)
                 let baselineOffset = (bounds.height - size.height) / 2
                 label.draw(

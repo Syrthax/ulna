@@ -41,6 +41,21 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     var reviewRegions: [LineChangeRegion] = []
     var reviewTask: Task<Void, Never>?
     lazy var reviewBar = ReviewBar()
+    /// Zero-based lines with a breakpoint, and those the debugger couldn't bind. Set by the workspace.
+    var breakpointLines: Set<Int> = [] { didSet { if breakpointLines != oldValue { ruler.needsDisplay = true } } }
+    var unverifiedBreakpoints: Set<Int> = [] { didSet { if unverifiedBreakpoints != oldValue { ruler.needsDisplay = true } } }
+    /// Where the debugger is paused in this file (zero-based), highlighted across the editor.
+    var executionLine: Int? {
+        didSet {
+            guard executionLine != oldValue else { return }
+            ruler.needsDisplay = true
+            overlay.needsDisplay = true
+        }
+    }
+    /// A click in the gutter's number area (zero-based line): toggles a breakpoint.
+    var onGutterClick: ((Int) -> Void)?
+    /// An edit added or removed lines: (edit line, removed line breaks, added line breaks, edit starts at column 0).
+    var onLinesShifted: ((Int, Int, Int, Bool) -> Void)?
     private var wrapApplied: Bool?
     private var scrollObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
@@ -308,6 +323,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         if let replacementString {
             // Earlier edits of this same change have already been applied to the text by now.
             applyPendingEdits()
+            reportLineShift(affectedCharRange, replacementString)
             adjustFolds(forEditOf: affectedCharRange, replacementLength: (replacementString as NSString).length)
             completion.willReplace(affectedCharRange, with: replacementString)
             highlighter?.willReplace(affectedCharRange, with: replacementString)
@@ -315,6 +331,18 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             editsAnnounced = true
         }
         return true
+    }
+
+    /// Tells the workspace when an edit moves lines, so breakpoints stay on their code.
+    private func reportLineShift(_ range: NSRange, _ replacement: String) {
+        guard let onLinesShifted, !breakpointLines.isEmpty || executionLine != nil else { return }
+        let index = lineIndex
+        let safe = index.clamp(range)
+        let line = index.line(containing: safe.location)
+        let removed = index.line(containing: NSMaxRange(safe)) - line
+        let added = LineIndex(replacement as NSString).lineCount - 1
+        guard removed != added else { return }
+        onLinesShifted(line, removed, added, safe.location == index.contentRange(ofLine: line).location)
     }
 
     func textDidChange(_ notification: Notification) {

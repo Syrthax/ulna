@@ -30,12 +30,15 @@ public struct SessionSnapshot: Codable, Sendable, Equatable {
     public var tabs: [SessionTab]
     public var activePath: String?
     public var sidebarMode: String?
+    /// Zero-based breakpoint lines by file path. Optional: sessions saved before breakpoints existed lack it.
+    public var breakpoints: [String: [Int]]?
 
-    public init(folder: String, tabs: [SessionTab], activePath: String?, sidebarMode: String?) {
+    public init(folder: String, tabs: [SessionTab], activePath: String?, sidebarMode: String?, breakpoints: [String: [Int]]? = nil) {
         self.folder = folder
         self.tabs = tabs
         self.activePath = activePath
         self.sidebarMode = sidebarMode
+        self.breakpoints = breakpoints
     }
 }
 

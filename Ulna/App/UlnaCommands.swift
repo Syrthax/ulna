@@ -223,6 +223,39 @@ struct UlnaCommands: Commands {
                 .disabled(workspace?.terminals.active == nil)
         }
 
+        CommandMenu("Debug") {
+            let debug = workspace?.debug
+            Button(debug?.state.isStopped == true ? "Continue" : "Start Debugging") { workspace?.startOrContinueDebugging() }
+                .shortcut(.startDebugging, in: shortcuts)
+                .disabled(workspace == nil || (debug?.state.isActive == true && debug?.state.isStopped != true)
+                          || (debug?.state.isActive != true && workspace?.canDebugActiveFile != true))
+            Button("Pause") { debug?.pause() }
+                .shortcut(.pauseDebugging, in: shortcuts)
+                .disabled(debug?.state != .running)
+            Button("Stop Debugging") { debug?.stop() }
+                .shortcut(.stopDebugging, in: shortcuts)
+                .disabled(debug?.state.isActive != true)
+            Button("Restart Debugging") { debug?.restart() }
+                .shortcut(.restartDebugging, in: shortcuts)
+                .disabled(debug?.state.isActive != true)
+            Divider()
+            Button("Step Over") { debug?.stepOver() }
+                .shortcut(.stepOver, in: shortcuts)
+                .disabled(debug?.state.isStopped != true)
+            Button("Step Into") { debug?.stepInto() }
+                .shortcut(.stepInto, in: shortcuts)
+                .disabled(debug?.state.isStopped != true)
+            Button("Step Out") { debug?.stepOut() }
+                .shortcut(.stepOut, in: shortcuts)
+                .disabled(debug?.state.isStopped != true)
+            Divider()
+            Button("Toggle Breakpoint") { workspace?.toggleBreakpointAtCaret() }
+                .shortcut(.toggleBreakpoint, in: shortcuts)
+                .disabled(workspace?.activeDocument == nil)
+            Button("Remove All Breakpoints") { debug?.removeAllBreakpoints(); workspace?.scheduleSessionSave() }
+                .disabled(debug?.breakpoints.isEmpty != false)
+        }
+
         CommandMenu("Source Control") {
             Button("Show Explorer") { workspace?.sidebarMode = .files }
                 .shortcut(.showExplorer, in: shortcuts)

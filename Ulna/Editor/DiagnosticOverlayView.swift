@@ -49,6 +49,7 @@ final class DiagnosticOverlayView: NSView {
         let index = controller.lineIndex
         let origin = controller.textView.textContainerOrigin
         let visible = dirtyRect.intersection(bounds)
+        drawExecutionLine(controller, layoutManager, origin: origin, visible: visible)
         drawConflicts(controller, layoutManager, origin: origin, visible: visible)
         drawReview(controller, layoutManager, origin: origin, visible: visible)
         drawFindMatches(controller, layoutManager, origin: origin, visible: visible)
@@ -71,6 +72,23 @@ final class DiagnosticOverlayView: NSView {
                 return true
             }
         }
+    }
+
+    // MARK: - Debugger
+
+    /// The line the debugger is paused on, tinted across the whole width.
+    private func drawExecutionLine(_ controller: EditorController, _ layout: NSTextLayoutManager, origin: NSPoint, visible: NSRect) {
+        guard let line = controller.executionLine else { return }
+        let index = controller.lineIndex
+        guard line < index.lineCount else { return }
+        let content = index.contentRange(ofLine: line)
+        let range = NSRange(location: content.location, length: max(content.length, 1))
+        let lineRects = rects(for: index.clamp(range), controller, layout, origin: origin)
+        guard let top = lineRects.first, let bottom = lineRects.last else { return }
+        let rect = NSRect(x: 0, y: top.minY, width: max(bounds.width, controller.textView.bounds.width), height: bottom.maxY - top.minY)
+        guard rect.intersects(visible) else { return }
+        NSColor.systemGreen.withAlphaComponent(0.16).setFill()
+        rect.fill()
     }
 
     // MARK: - Find

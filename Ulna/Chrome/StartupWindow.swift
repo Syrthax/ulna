@@ -118,6 +118,14 @@ struct StartupView: View {
             }
         }
         .task {
+            // Scripts and UI tests: `-UlnaOpenFolder /path [-UlnaOpenFile /path]` goes straight to a workspace.
+            if let forced = UserDefaults.standard.string(forKey: "UlnaOpenFolder"),
+               !WorkspaceRegistry.shared.all.contains(where: { $0.rootURL != nil }) {
+                let file = UserDefaults.standard.string(forKey: "UlnaOpenFile").map { URL(fileURLWithPath: $0) }
+                StartupLauncher.open(.init(folder: URL(fileURLWithPath: forced), file: file), openWindow: openWindow)
+                close()
+                return
+            }
             // macOS may have restored workspace windows alongside this one; then there is nothing to start.
             try? await Task.sleep(for: .milliseconds(700))
             if WorkspaceRegistry.shared.all.contains(where: { $0.rootURL != nil }) { close() }

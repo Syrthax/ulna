@@ -23,6 +23,10 @@ enum PaletteCommands {
             PaletteCommand(id: "view.explorer", title: "View: Show Explorer", symbol: "doc.on.doc", shortcut: ShortcutStore.display(.showExplorer)),
             PaletteCommand(id: "view.extensions", title: "Extensions: Show Marketplace", symbol: "puzzlepiece.extension", shortcut: ShortcutStore.display(.showExtensions)),
             PaletteCommand(id: "view.debug", title: "Debug: Show Run and Debug", symbol: "ladybug", shortcut: ShortcutStore.display(.showDebug)),
+            PaletteCommand(id: "debug.start", title: "Debug: Start Debugging / Continue", symbol: "ladybug.fill", shortcut: ShortcutStore.display(.startDebugging)),
+            PaletteCommand(id: "debug.stop", title: "Debug: Stop Debugging", symbol: "stop.fill", shortcut: ShortcutStore.display(.stopDebugging)),
+            PaletteCommand(id: "debug.toggleBreakpoint", title: "Debug: Toggle Breakpoint", symbol: "circle.fill", shortcut: ShortcutStore.display(.toggleBreakpoint)),
+            PaletteCommand(id: "debug.removeBreakpoints", title: "Debug: Remove All Breakpoints", symbol: "trash", shortcut: ""),
             PaletteCommand(id: "ext.restartHost", title: "Extensions: Restart Extension Host", symbol: "arrow.clockwise", shortcut: ""),
             PaletteCommand(id: "github.open", title: "GitHub: Open Repository from GitHub…", symbol: "arrow.down.circle", shortcut: ""),
             PaletteCommand(id: "ext.format", title: "Format Document (Extension Formatter Only)", symbol: "text.alignleft", shortcut: ""),
@@ -113,6 +117,10 @@ enum PaletteCommands {
         case "view.explorer": workspace.sidebarMode = .files
         case "view.extensions": workspace.sidebarMode = .extensions
         case "view.debug": workspace.sidebarMode = .debug
+        case "debug.start": workspace.startOrContinueDebugging()
+        case "debug.stop": workspace.debug.stop()
+        case "debug.toggleBreakpoint": workspace.toggleBreakpointAtCaret()
+        case "debug.removeBreakpoints": workspace.debug.removeAllBreakpoints()
         case "ext.restartHost": workspace.extensionHost.restart()
         case "github.open": workspace.showRepositories = true
         case "ext.format": if let document = workspace.activeDocument { Task { await workspace.extensionHost.format(document) } }

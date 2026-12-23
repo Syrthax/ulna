@@ -30,7 +30,9 @@ extension WorkspaceModel {
         }
         let snapshot = SessionSnapshot(
             folder: root.path, tabs: tabs, activePath: activeDocument?.url.path,
-            sidebarMode: sidebarMode == .container ? nil : sidebarMode.rawValue
+            sidebarMode: sidebarMode == .container ? nil : sidebarMode.rawValue,
+            breakpoints: debug.breakpoints.isEmpty ? nil
+                : Dictionary(uniqueKeysWithValues: debug.breakpoints.map { ($0.key.path, $0.value.sorted()) })
         )
         SessionStore.standard.save(snapshot, folder: root, buffers: buffers)
     }
@@ -42,6 +44,9 @@ extension WorkspaceModel {
         isRestoringSession = true
         defer { isRestoringSession = false }
         if let mode = snapshot.sidebarMode.flatMap(SidebarMode.init(rawValue:)) { sidebarMode = mode }
+        if let saved = snapshot.breakpoints {
+            debug.setBreakpoints(Dictionary(uniqueKeysWithValues: saved.map { (URL(fileURLWithPath: $0.key).standardizedFileURL, Set($0.value)) }))
+        }
         for tab in snapshot.tabs where FileManager.default.fileExists(atPath: tab.path) {
             let url = URL(fileURLWithPath: tab.path).standardizedFileURL
             open(url, remember: false)

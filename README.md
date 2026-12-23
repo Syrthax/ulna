@@ -16,7 +16,8 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Extensions** sidebar: search and install from [Open VSX](https://open-vsx.org), with README pages, a pausable download ring, update and uninstall.
 - **GitHub**: sign in once through the GitHub CLI (`gh`) login, so Ulna never stores a token. Your name and avatar sit at the bottom of the sidebar. *Open from GitHub* lists your repositories (private and organisation ones too): a repo you already have on this Mac opens in place, any other is cloned, then opened. Fully usable signed out.
 - **Extension host**: installed extensions run in a Node.js process (see [Extensions](#extensions)).
-- **Run & Debug** sidebar: run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
+- **Debugger**: breakpoints in the gutter, step over / into / out, call stack, variables and a debug console for C, C++, Objective-C, Swift and Rust (LLDB) and Python (debugpy, installed on first use).
+- **Run & Debug** sidebar: debug, run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements
@@ -55,7 +56,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 
 - Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations, code lenses and editor-side hovers/completions from extensions are not drawn yet.
 - Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
-- There is no step-through debugger yet (no breakpoints or variables), and no syntax highlighting beyond the built-in tokenizer.
+- The debugger covers C, C++, Objective-C, Swift, Rust and Python; debug adapters contributed by extensions are not used yet, and programs can't read standard input while debugging.
 - Source Control has no diff view yet: clicking a changed file opens it.
 - Unsigned and not notarized.
 

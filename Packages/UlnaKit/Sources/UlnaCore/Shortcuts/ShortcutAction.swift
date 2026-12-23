@@ -15,6 +15,8 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
     case toggleProblems, showExplorer, showSourceControl, showExtensions, showDebug
     // Terminal & Run
     case newTerminal, toggleTerminal, runFile, runSelectedText, stopRunning, clearTerminal
+    // Debug
+    case startDebugging, stopDebugging, restartDebugging, toggleBreakpoint, stepOver, stepInto, stepOut, pauseDebugging
     // Git
     case gitFetch, gitPull, gitPush
     // Go
@@ -25,7 +27,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
 
     public enum Group: String, CaseIterable, Sendable {
         case file = "File", find = "Find", selection = "Selection", code = "Code", views = "Views"
-        case terminal = "Terminal & Run", git = "Git", go = "Go"
+        case terminal = "Terminal & Run", debug = "Debug", git = "Git", go = "Go"
     }
 
     public var group: Group {
@@ -38,6 +40,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
              .formatDocument, .signatureHelp: .code
         case .toggleProblems, .showExplorer, .showSourceControl, .showExtensions, .showDebug: .views
         case .newTerminal, .toggleTerminal, .runFile, .runSelectedText, .stopRunning, .clearTerminal: .terminal
+        case .startDebugging, .stopDebugging, .restartDebugging, .toggleBreakpoint, .stepOver, .stepInto, .stepOut, .pauseDebugging: .debug
         case .gitFetch, .gitPull, .gitPush: .git
         case .commandPalette, .goToLine, .goToDefinition, .goToTypeDefinition, .goToImplementation, .findReferences,
              .symbolInEditor, .symbolInWorkspace, .navigateBack, .navigateForward, .nextEditor, .previousEditor: .go
@@ -94,6 +97,14 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .runSelectedText: "Run Selected Text"
         case .stopRunning: "Stop Running"
         case .clearTerminal: "Clear Terminal"
+        case .startDebugging: "Start Debugging / Continue"
+        case .stopDebugging: "Stop Debugging"
+        case .restartDebugging: "Restart Debugging"
+        case .toggleBreakpoint: "Toggle Breakpoint"
+        case .stepOver: "Step Over"
+        case .stepInto: "Step Into"
+        case .stepOut: "Step Out"
+        case .pauseDebugging: "Pause"
         case .gitFetch: "Fetch"
         case .gitPull: "Pull"
         case .gitPush: "Push"
@@ -159,6 +170,14 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .runFile: return KeyShortcut("r", cmd)
         case .stopRunning: return KeyShortcut(".", cmd)
         case .clearTerminal: return KeyShortcut("k", [cmd, opt])
+        case .startDebugging: return KeyShortcut("f5")
+        case .stopDebugging: return KeyShortcut("f5", shf)
+        case .restartDebugging: return KeyShortcut("f5", [cmd, shf])
+        case .toggleBreakpoint: return KeyShortcut("f9")
+        case .stepOver: return KeyShortcut("f10")
+        case .stepInto: return KeyShortcut("f11")
+        case .stepOut: return KeyShortcut("f11", shf)
+        case .pauseDebugging: return KeyShortcut("f6")
         case .commandPalette: return KeyShortcut("k", cmd)
         case .goToLine: return KeyShortcut("g", ctl)
         case .goToDefinition: return KeyShortcut("f12")

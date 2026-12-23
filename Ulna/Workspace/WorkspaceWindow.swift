@@ -137,6 +137,14 @@ struct WorkspaceWindow: View {
             .animation(.snappy(duration: 0.2), value: workspace.terminals.isVisible)
             .animation(.snappy(duration: 0.2), value: workspace.showProblems)
         }
+        .overlay(alignment: .top) {
+            if workspace.debug.state.isActive {
+                DebugToolbar(workspace: workspace, debug: workspace.debug)
+                    .padding(.top, workspace.documents.isEmpty ? 8 : 40)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: workspace.debug.state.isActive)
         .overlay(alignment: .topTrailing) {
             ToastStack(center: workspace.toasts) { location in
                 workspace.reveal(location.file, at: TextPosition(line: location.line - 1, character: (location.column ?? 1) - 1))

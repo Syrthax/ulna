@@ -46,7 +46,10 @@ enum DebugSnapshot {
     }
 
     static func capture(prefix: String) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }),
+        let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }
+        // Prefer a workspace window over the Welcome window, which can still be open behind it.
+        let workspace = candidates.first { !($0.identifier?.rawValue.contains("startup") ?? false) && $0.title != "Welcome to Ulna" }
+        guard let window = workspace ?? candidates.first,
               let frameView = window.contentView?.superview else { return }
         // Window-server image of our own window (includes glass and layer-backed text); no permission needed.
         if let image = windowImage(window.windowNumber) {

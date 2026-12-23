@@ -30,6 +30,8 @@ final class WorkspaceModel {
     let git = GitModel()
     let search = ProjectSearchModel()
     let extensionHost = ExtensionHostModel()
+    /// Step-through debugging and breakpoints.
+    let debug = DebugModel()
     /// A marketplace extension's page, shown in place of the editor while set.
     var extensionDetail: MarketplaceExtension?
     /// What the sidebar shows: the file explorer or source control.
@@ -82,6 +84,7 @@ final class WorkspaceModel {
             return document.editor.applyEdits(edits.map { (index.nsRange(of: $0.range), $0.text) })
         }
         extensionHost.showToast = { [weak self] toast in self?.toasts.show(toast) }
+        configureDebugger()
     }
 
     /// Flips a Markdown / SVG file between its source and its rendering.
@@ -178,6 +181,7 @@ final class WorkspaceModel {
         language?.shutdown()
         extensionHost.shutdown()
         runner.stop()
+        debug.stop()
         terminals.shutdown()
         watcher = nil
         indexTask?.cancel()
@@ -235,6 +239,7 @@ final class WorkspaceModel {
             }
             language?.didOpen(document)
             extensionHost.didOpen(document)
+            attachDebugger(to: document)
             if let activeIndex = documents.firstIndex(where: { $0.id == activeDocumentID }) {
                 documents.insert(document, at: activeIndex + 1)
             } else {
@@ -302,6 +307,7 @@ final class WorkspaceModel {
             language?.didSave(document)
             language?.filesChanged([document.url], type: 2)
             extensionHost.didSave(document)
+            debug.fileSaved(document.url)
             return true
         } catch {
             notice = Notice(title: "Can’t Save", message: error.localizedDescription)

@@ -34,7 +34,7 @@ import Testing
         // Bare letters would break typing.
         if case .invalid = map.set(KeyShortcut("a"), for: .save) {} else { Issue.record("expected invalid") }
         // Function keys alone are fine.
-        #expect(map.set(KeyShortcut("f5"), for: .save) == nil)
+        #expect(map.set(KeyShortcut("f7"), for: .save) == nil)
     }
 
     @Test func overridesFreeTheOldShortcutAndPersist() {

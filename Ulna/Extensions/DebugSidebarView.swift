@@ -1,13 +1,14 @@
 import SwiftUI
 import UlnaHost
 
-/// Run & Debug: run or stop the active file, see the extension host's health, and read its output.
+/// Run & Debug: debug or run the active file, see the extension host's health, and read its output.
 struct DebugSidebarView: View {
     let workspace: WorkspaceModel
     @Bindable var host: ExtensionHostModel
 
     var body: some View {
         List {
+            DebugSessionSections(workspace: workspace, debug: workspace.debug)
             Section("Run") { runSection }
             Section("Extension Host") { hostSection }
             if !host.extensions.isEmpty {
@@ -40,10 +41,6 @@ struct DebugSidebarView: View {
                         .labelStyle(.iconOnly).buttonStyle(.ulnaIcon(inset: 3)).help("Clear output")
                         .disabled(host.log.isEmpty)
                 }
-            }
-            Section {
-                Text("Step-through debugging (breakpoints, variables) needs debug adapters, which Ulna doesn’t run yet.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .listStyle(.sidebar)
