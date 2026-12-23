@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // An IDE should not get "Press and hold" accent popups while typing code.
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
         PreferencesObserver.shared.start()
+        SettingsSyncService.shared.start()
         CrashReporter.shared.start()
         IDEShortcutsProvider.updateAppShortcutParameters()
         #if DEBUG

@@ -25,6 +25,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Tasks**: *Run Task…* and ⇧⌘B for `.vscode/tasks.json`, package.json scripts, Makefile targets, Cargo, SwiftPM and Go.
 - **Testing sidebar**: SwiftPM, pytest, Go, Cargo, Jest and Vitest tests listed and run one, a group or all at a time, with pass/fail per test.
 - **Spotlight**: recent projects and files are searchable in Spotlight and open in Ulna.
+- **Settings sync** through iCloud Drive: settings, shortcuts, themes and the extension list, between your Macs.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements

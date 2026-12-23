@@ -50,10 +50,11 @@ private struct GeneralSettings: View {
                 Text("Editor colours follow it: VS Code Light Modern or Dark Modern. A colour theme below sets its own.")
             }
             ThemeSettings()
+            SyncSettings()
             DiagnosticsSettings()
         }
         .formStyle(.grouped)
-        .frame(height: 400)
+        .frame(height: 560)
     }
 }
 
@@ -89,6 +90,49 @@ private struct ThemeSettings: View {
             Text(store.colorThemes.isEmpty && store.iconThemes.isEmpty
                  ? "Install a theme from the Extensions sidebar (One Dark Pro, Dracula, Material Icon Theme…) to choose it here."
                  : "Themes come from installed extensions. Command palette: Preferences: Color Theme… / File Icon Theme….")
+        }
+    }
+}
+
+/// Settings, shortcuts, themes and the extension list shared between Macs through iCloud Drive.
+private struct SyncSettings: View {
+    @AppStorage(SettingsSyncService.enabledKey) private var enabled = false
+    private var sync: SettingsSyncService { SettingsSyncService.shared }
+
+    var body: some View {
+        Section {
+            Toggle("Sync settings with iCloud Drive", isOn: $enabled)
+                .onChange(of: enabled) { _, _ in sync.refresh() }
+            if enabled {
+                LabeledContent("Status") { Text(statusText).foregroundStyle(.secondary) }
+                if !sync.missingExtensions.isEmpty {
+                    LabeledContent("From your other Mac") {
+                        HStack {
+                            Text(sync.missingExtensions.count == 1 ? "1 extension" : "\(sync.missingExtensions.count) extensions")
+                                .foregroundStyle(.secondary)
+                                .help(sync.missingExtensions.joined(separator: "\n"))
+                            Button("Install") { sync.installMissing() }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Sync")
+        } footer: {
+            Text("""
+            Settings, keyboard shortcuts and themes follow you to every Mac signed in to the same iCloud account, \
+            through Ulna/Settings.json in iCloud Drive. Extensions installed on one Mac are offered on the others.
+            """)
+        }
+    }
+
+    private var statusText: String {
+        switch sync.status {
+        case .off: "Off"
+        case .noICloudDrive: "iCloud Drive is off on this Mac"
+        case .synced(let date): "Up to date · \(date.formatted(.relative(presentation: .named)))"
+        case .applied(let name, let date): "Updated from \(name) · \(date.formatted(.relative(presentation: .named)))"
+        case .failed(let message): "Couldn't write: \(message)"
         }
     }
 }
