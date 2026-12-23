@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UlnaHost
 import UlnaLSP
 
 /// Hosts the active document's AppKit editor. Each document keeps its own scroll view; switching tabs swaps it in.
@@ -8,6 +9,7 @@ struct EditorHost: NSViewRepresentable {
     /// Space kept clear at the bottom so the floating glass status bar never hides the last line.
     var bottomInset: CGFloat = 0
     var diagnostics: [Diagnostic] = []
+    var decorations: [ExtensionDecoration] = []
     /// Take the keyboard when shown. Only the active pane of a split does.
     var takesFocus = true
 
@@ -18,6 +20,7 @@ struct EditorHost: NSViewRepresentable {
     func updateNSView(_ view: EditorContainerView, context: Context) {
         view.show(document.editor, bottomInset: bottomInset, focus: takesFocus)
         document.editor.applyDiagnostics(diagnostics)
+        document.editor.applyExtensionDecorations(decorations)
     }
 }
 

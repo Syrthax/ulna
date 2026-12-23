@@ -72,7 +72,7 @@ final class EditorIntelligence {
 
     private func hoverTarget(at point: NSPoint) -> (offset: Int, range: NSRange)? {
         if let hit = identifier(at: point) { return hit }
-        guard let editor, !editor.overlay.diagnostics.isEmpty else { return nil }
+        guard let editor, !editor.overlay.diagnostics.isEmpty || editor.extensionDecorations.contains(where: { $0.hover != nil }) else { return nil }
         let textView = editor.textView
         let text = textView.string as NSString
         guard text.length > 0 else { return nil }
@@ -82,6 +82,7 @@ final class EditorIntelligence {
             guard rect(of: range, in: textView).insetBy(dx: -1, dy: -2).contains(point) else { continue }
             let position = editor.lineIndex.position(at: candidate)
             if editor.overlay.diagnostics.contains(where: { covers($0, position) }) { return (candidate, range) }
+            if !editor.decorationHovers(at: position).isEmpty { return (candidate, range) }
         }
         return nil
     }
@@ -120,6 +121,7 @@ final class EditorIntelligence {
                 let tail = [diagnostic.source, diagnostic.code].compactMap { $0 }.joined(separator: " ")
                 return .diagnostic(diagnostic.severity, tail.isEmpty ? diagnostic.message : "\(diagnostic.message)  (\(tail))")
             }
+        sections += editor.decorationHovers(at: position).prefix(3).map { .markdown($0) }
         let text = editor.text as NSString
         let onWord = hit.offset < text.length && EditorController.isIdentifier(text.character(at: hit.offset))
         if onWord, document.language != .plaintext, let service = editor.languageService,

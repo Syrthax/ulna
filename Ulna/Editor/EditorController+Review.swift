@@ -78,12 +78,17 @@ extension EditorController {
                 storage.endEditing()
             }
             relayoutAfterSpacingChange()
+            // Code lenses lost their room with the review's; give it back.
+            resetCodeLensSpacing()
+            let lenses = codeLenses
+            codeLenses = []
+            applyCodeLenses(lenses)
         }
     }
 
     /// Paragraph spacing changed behind TextKit's back: throw its layout away and redo it, so the text, the line
     /// numbers, the caret and the overlay all agree again (otherwise gaps linger after Accept).
-    private func relayoutAfterSpacingChange() {
+    func relayoutAfterSpacingChange() {
         if let layout = textView.textLayoutManager {
             layout.invalidateLayout(for: layout.documentRange)
             if lineIndex.lineCount <= 5000 { layout.ensureLayout(for: layout.documentRange) } else { layout.textViewportLayoutController.layoutViewport() }
@@ -135,6 +140,7 @@ extension EditorController {
         let height = reviewLineHeight
         storage.beginEditing()
         storage.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: storage.length))
+        resetCodeLensSpacing()
         for region in reviewRegions {
             guard let gap = reviewGap(for: region) else { continue }
             let style = NSMutableParagraphStyle()

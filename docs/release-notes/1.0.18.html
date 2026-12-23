@@ -1,0 +1,14 @@
+<h3>What's new in 1.0.18</h3>
+<ul>
+<li><b>Extension decorations are drawn</b>: Error Lens' inline messages and line tints, Code Spell Checker's underlines, highlighters, borders, dimmed text and text colours now appear in the editor, and move with your edits until the extension updates them.</li>
+<li><b>Extensions see your language servers' problems</b>: clangd, TypeScript, Pyright and the rest now reach extensions too, so Error Lens shows them inline as it does in VS Code.</li>
+<li><b>Quick Fix (⌘.) includes extensions' fixes</b>: ESLint, spell checkers and Prettier offer their actions next to the language server's, and it works in files with no language server.</li>
+<li><b>Code lenses</b>: "Run test", "3 references" and other lenses from extensions appear above their lines; click one to run it. Settings → Editor can turn them off.</li>
+</ul>
+<h3>Fixes</h3>
+<ul>
+<li>Reopening a project no longer hides the first few columns of a file under the line numbers.</li>
+<li>Extensions now know which editor is open when the extension host starts after your files (before, Error Lens and similar extensions had nothing to draw on).</li>
+<li>Code Spell Checker no longer throws an error on every change (diagnostic collections are iterable, as in VS Code).</li>
+<li>Extensions watching a folder that doesn't exist yet no longer log an error.</li>
+</ul>

@@ -352,29 +352,40 @@ extension WorkspaceModel {
 
     // MARK: - Code actions
 
+    /// Quick fixes and refactorings from the language server and from extensions (ESLint, spell checkers), together.
     func showCodeActions() {
-        guard let context = context() else { return }
+        guard let document = activeDocument else { return }
+        let editor = document.editor
+        let span = editor.lineIndex.textSpan(of: editor.textView.selectedRange())
         Task {
-            guard await hasServer(context) else { return }
-            let editor = context.document.editor
-            let span = editor.lineIndex.textSpan(of: editor.textView.selectedRange())
-            let overlapping = (language?.diagnostics[context.document.url] ?? []).filter {
-                $0.range.start <= span.end && span.start <= $0.range.end
+            var serverActions: [CodeAction] = []
+            if let service = language, await service.server(for: document) != nil {
+                let overlapping = (language?.diagnostics[document.url] ?? []).filter {
+                    $0.range.start <= span.end && span.start <= $0.range.end
+                }
+                serverActions = await service.codeActions(document, range: span, diagnostics: overlapping)
+                    .filter { $0.disabledReason == nil }
+                    .sorted { (rank($0), $0.id) < (rank($1), $1.id) }
             }
-            let actions = await context.service.codeActions(context.document, range: span, diagnostics: overlapping)
-                .filter { $0.disabledReason == nil }
-                .sorted { (rank($0), $0.id) < (rank($1), $1.id) }
-            guard !actions.isEmpty else {
+            let hostActions = await extensionHost.codeActions(for: document, range: span)
+            guard !serverActions.isEmpty || !hostActions.isEmpty else {
                 say("No code actions", "Nothing to suggest at the cursor.")
                 return
             }
-            let document = context.document
-            let items = actions.enumerated().map { index, action in
+            var items = serverActions.enumerated().map { index, action in
                 let isRefactor = action.kind?.hasPrefix("refactor") == true
                 return PickerItem(
                     id: index, title: action.title, detail: action.kind ?? "",
                     symbol: action.isQuickFix ? "lightbulb" : (isRefactor ? "arrow.triangle.2.circlepath" : "bolt"),
                     action: { [weak self] in self?.run(action, in: document) }
+                )
+            }
+            let offset = items.count
+            items += hostActions.enumerated().map { index, action in
+                PickerItem(
+                    id: offset + index, title: action.title, detail: action.kind ?? "extension",
+                    symbol: action.kind?.hasPrefix("quickfix") == true || action.isPreferred ? "lightbulb" : "puzzlepiece.extension",
+                    action: { [weak self] in self?.extensionHost.runCodeAction(action.id) }
                 )
             }
             picker = PalettePicker(prompt: "Choose a code action", items: items)

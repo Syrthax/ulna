@@ -132,7 +132,11 @@ public struct ExtensionStore: Sendable {
     public init(root: URL = ExtensionStore.defaultRoot) { self.root = root }
 
     public static var defaultRoot: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // `-UlnaExtensionsRoot <dir>`: a separate set of extensions (tests, trying extensions out safely).
+        if let override = UserDefaults.standard.string(forKey: "UlnaExtensionsRoot"), !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Ulna/extensions", isDirectory: true)
     }
 

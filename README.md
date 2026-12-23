@@ -50,6 +50,9 @@ Supported today:
 - **Tree views** (`registerTreeDataProvider`, `createTreeView`), **sidebar containers** with `when` clauses and `setContext`, shown as icons in the title bar next to the document name, plus a menu listing every installed extension's commands and open panels.
 - **Terminals** (`createTerminal`, `sendText`) in the integrated terminal, **editor edits** (`TextEditor.edit`, `WorkspaceEdit`), the active editor and selection events, open/save dialogs, file search (`findFiles`) and file system watchers.
 - Commands (also in the command palette), messages with buttons, quick picks, input boxes, status bar items, output channels, diagnostics, document events, configuration, global and workspace state, formatting providers (palette: *Format Document (Extension Formatter)*), and completion and hover providers (merged into the editor's suggestions and hovers).
+- **Decorations** (`createTextEditorDecorationType`, `setDecorations`): backgrounds, borders, underlines, text colour, opacity, whole-line tints and text after a line, with theme colours resolved from the extension's contributed defaults. Error Lens, Code Spell Checker and GitLens-style annotations draw as in VS Code.
+- **Code actions** (merged into Quick Fix, ⌘.) and **code lenses** (drawn above their lines, clickable), with the original command arguments kept in the host.
+- `vscode.languages.getDiagnostics` includes the problems from Ulna's own language servers, so extensions that build on them (Error Lens) see them.
 - **Compatibility layer**: ES-module extensions, bundled extensions (esbuild/webpack), and any `vscode.*` name Ulna doesn't implement becomes an inert stub that is logged once, so extensions load instead of crashing. Checked by activating Prettier, ESLint, GitLens, Vim, Tailwind CSS, Error Lens, Code Spell Checker, Live Server, Material Icon Theme and Claude Code.
 
 If the host crashes it restarts with backoff and replays the open documents. After repeated crashes it stays off and says so in the Run & Debug sidebar.
@@ -58,7 +61,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 
 ## Limitations
 
-- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, the tasks API, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations and code lenses from extensions are not drawn yet.
+- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, the tasks API, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing.
 - Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
 - The debugger covers C, C++, Objective-C, Swift, Rust and Python; debug adapters contributed by extensions are not used yet, and programs can't read standard input while debugging.
 - Source Control has no diff view yet: clicking a changed file opens it.

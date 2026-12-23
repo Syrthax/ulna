@@ -1,5 +1,6 @@
 import AppKit
 import UlnaCore
+import UlnaHost
 import UlnaLSP
 
 /// Owns one document's scroll view, text view, gutter and undo stack.
@@ -60,6 +61,11 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             overlay.needsDisplay = true
         }
     }
+    /// Decorations from extensions (Error Lens, GitLens…), drawn by the overlay.
+    var extensionDecorations: [ExtensionDecoration] = []
+    /// Code lenses shown above lines, and the lines that have room made for them.
+    var codeLenses: [HostCodeLens] = []
+    var onCodeLensClick: ((HostCodeLens) -> Void)?
     /// Hovers and completions from extensions (Tailwind, spell checkers…), merged with the language server's.
     var extensionHover: ((TextPosition) async -> String?)?
     var extensionCompletions: ((TextPosition) async -> [CompletionItem])?
@@ -100,8 +106,18 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         textView.intelligence = intelligence
         textView.onMultiEdit = { [weak self] edits in self?.applyToSelections(edits) }
         textView.onToggleCursor = { [weak self] offset in self?.toggleCursor(at: offset) }
+        textView.onPointerMove = { [weak self] point in
+            guard let self else { return false }
+            let lens = self.overlay.codeLensAction(at: point)
+            self.overlay.hoveredCodeLens = lens?.id
+            return lens != nil
+        }
         textView.onFoldMarkerClick = { [weak self] point in
             guard let self else { return false }
+            if let lens = self.overlay.codeLensAction(at: point) {
+                self.onCodeLensClick?(lens)
+                return true
+            }
             if let hit = self.overlay.conflictAction(at: point) {
                 self.resolveConflict(hit.block, as: hit.resolution)
                 return true
@@ -246,7 +262,17 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         let prepared = edits.map { (range: lineIndex.clamp($0.range), text: $0.text) }.sorted { $0.range.location > $1.range.location }
         // One undo step for the whole batch (a rename touching twenty places is undone with a single ⌘Z).
         undo.beginUndoGrouping()
-        defer { undo.endUndoGrouping() }
+        // While a batch is half applied a line can be briefly very long; the text view scrolls sideways to follow the
+        // caret and stays there. Keep the horizontal position the user had.
+        let clip = scrollView.contentView
+        let originX = clip.bounds.origin.x
+        defer {
+            undo.endUndoGrouping()
+            if clip.bounds.origin.x != originX {
+                clip.scroll(to: NSPoint(x: originX, y: clip.bounds.origin.y))
+                scrollView.reflectScrolledClipView(clip)
+            }
+        }
         for edit in prepared {
             guard textView.shouldChangeText(in: edit.range, replacementString: edit.text) else { return false }
             textView.textStorage?.replaceCharacters(in: edit.range, with: edit.text)

@@ -1,0 +1,5 @@
+{ "name": "decor", "publisher": "ulna-test", "version": "1.0.0", "displayName": "Decor Fixture", "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": { "colors": [
+    { "id": "decor.background", "description": "x", "defaults": { "dark": "decor.indirect", "light": "#445566" } },
+    { "id": "decor.indirect", "description": "x", "defaults": { "dark": "#112233", "light": "#445566" } } ] } }

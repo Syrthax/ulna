@@ -281,11 +281,11 @@ const state = {
   activeEditor: undefined, root: null, extensionsRoot: null, dataRoot: os.tmpdir(), settings: {}, extensions: [], documents: new Map(), started: false,
 };
 const commandsMap = new Map();
-const providers = { completion: [], hover: [], definition: [], format: [] };
+const providers = { completion: [], hover: [], definition: [], format: [], codeAction: [], codeLens: [] };
 const emitters = {
   openDoc: new EventEmitter(), changeDoc: new EventEmitter(), closeDoc: new EventEmitter(), saveDoc: new EventEmitter(),
   config: new EventEmitter(), activeEditor: new EventEmitter(), folders: new EventEmitter(), extensions: new EventEmitter(),
-  selection: new EventEmitter(), theme: new EventEmitter(), termOpen: new EventEmitter(), termClose: new EventEmitter(), activeTerm: new EventEmitter(),
+  selection: new EventEmitter(), theme: new EventEmitter(), visibleEditors: new EventEmitter(), termOpen: new EventEmitter(), termClose: new EventEmitter(), activeTerm: new EventEmitter(),
 };
 const outputChannels = new Map();
 const diagnosticCollections = new Map();
@@ -692,10 +692,106 @@ function makeEditor(doc, selections) {
       return applyEdits(doc.uri, [{ range: r, text }]);
     },
     revealRange(range) { notify('editor/reveal', { uri: doc.uri.toString(), line: range.start.line, character: range.start.character }); },
-    setDecorations() {}, show() {}, hide() {},
+    setDecorations(type, items) { setDecorations(doc, type, items); }, show() {}, hide() {},
   };
   return editor;
 }
+
+// ---------------------------------------------------------------- decorations
+// A decoration type's style goes to the app once (again after a theme change); setDecorations sends ranges with it.
+// Theme colours are resolved here, from the colours extensions contribute and VS Code's defaults.
+const decorationTypes = new Map();
+let decorationCounter = 0;
+const BUILTIN_COLORS = {
+  'editorError.foreground': ['#F14C4C', '#E51400'], 'editorWarning.foreground': ['#CCA700', '#BF8803'], 'editorInfo.foreground': ['#3794FF', '#1A85FF'],
+  'editorHint.foreground': ['#EEEEEEB3', '#6C6C6C'], 'editor.foreground': ['#CCCCCC', '#3B3B3B'], 'editor.background': ['#1F1F1F', '#FFFFFF'],
+  'errorForeground': ['#F85149', '#F85149'], 'descriptionForeground': ['#9D9D9D', '#3B3B3B'], 'foreground': ['#CCCCCC', '#3B3B3B'],
+  'editorLineNumber.foreground': ['#6E7681', '#6E7681'], 'editor.selectionBackground': ['#264F78', '#ADD6FF'],
+  'editor.findMatchHighlightBackground': ['#EA5C0055', '#EA5C0055'], 'editor.wordHighlightBackground': ['#575757B8', '#57575740'],
+  'editor.wordHighlightStrongBackground': ['#004972B8', '#0E639C40'], 'editor.rangeHighlightBackground': ['#FFFFFF0B', '#FDFF0033'],
+  'editor.lineHighlightBackground': ['#FFFFFF0A', '#0000000A'], 'editorCodeLens.foreground': ['#999999', '#919191'],
+  'editorInlayHint.foreground': ['#969696', '#969696'], 'editorInlayHint.background': ['#8B949E33', '#8B949E33'],
+  'textLink.foreground': ['#4DAAFC', '#005FB8'], 'editorGhostText.foreground': ['#FFFFFF56', '#00000077'],
+  'gitDecoration.addedResourceForeground': ['#81B88B', '#587C0C'], 'gitDecoration.modifiedResourceForeground': ['#E2C08D', '#895503'],
+  'gitDecoration.deletedResourceForeground': ['#C74E39', '#AD0707'], 'gitDecoration.untrackedResourceForeground': ['#73C991', '#007100'],
+  'editorBracketMatch.background': ['#0064001A', '#0064001A'], 'editorUnnecessaryCode.opacity': ['#000000AA', '#00000077'],
+  'editorOverviewRuler.errorForeground': ['#FF1212B3', '#FF1212B3'], 'editorOverviewRuler.warningForeground': ['#CCA700', '#BF8803'],
+  'minimap.errorHighlight': ['#FF1212B3', '#FF1212B3'], 'minimap.warningHighlight': ['#CCA700', '#BF8803'],
+};
+let contributedColors = null;
+function themeColorValue(id, dark, depth = 0) {
+  if (depth > 5) return undefined;
+  if (!contributedColors) {
+    contributedColors = new Map();
+    for (const ext of state.extensions) for (const c of ((ext.packageJSON.contributes || {}).colors || [])) if (c && c.id) contributedColors.set(c.id, c.defaults || {});
+  }
+  const defaults = contributedColors.get(id);
+  if (defaults) {
+    const v = dark ? (defaults.dark ?? defaults.highContrast) : (defaults.light ?? defaults.highContrastLight);
+    if (typeof v === 'string') return /^(#|rgb|hsl)/i.test(v) ? v : themeColorValue(v, dark, depth + 1);
+    return undefined;
+  }
+  const builtin = BUILTIN_COLORS[id];
+  return builtin ? builtin[dark ? 0 : 1] : undefined;
+}
+function resolveColor(value, dark) {
+  if (value == null) return undefined;
+  if (typeof value === 'string') return value;
+  if (value instanceof ThemeColor || typeof value.id === 'string') return themeColorValue(value.id, dark);
+  return undefined;
+}
+const isDarkTheme = () => colorThemeKind() !== ColorThemeKind.Light && colorThemeKind() !== ColorThemeKind.HighContrastLight;
+function mergedThemable(options) {
+  const dark = isDarkTheme(); const variant = (options && options[dark ? 'dark' : 'light']) || {};
+  const out = Object.assign({}, options, variant);
+  for (const k of ['before', 'after']) if ((options && options[k]) || variant[k]) out[k] = Object.assign({}, options && options[k], variant[k]);
+  return out;
+}
+function serializeAttachment(a, dark) {
+  if (!a) return undefined;
+  const text = a.contentText == null ? undefined : String(a.contentText);
+  return { contentText: text, color: resolveColor(a.color, dark), backgroundColor: resolveColor(a.backgroundColor, dark), fontStyle: a.fontStyle, fontWeight: a.fontWeight,
+    margin: a.margin, border: a.border, borderColor: resolveColor(a.borderColor, dark), textDecoration: a.textDecoration, width: a.width, height: a.height };
+}
+function serializeDecorationStyle(options) {
+  const dark = isDarkTheme(); const o = mergedThemable(options); const c = (v) => resolveColor(v, dark);
+  return { backgroundColor: c(o.backgroundColor), color: c(o.color), border: o.border, borderColor: c(o.borderColor), borderStyle: o.borderStyle, borderWidth: o.borderWidth,
+    borderRadius: o.borderRadius, outline: o.outline, outlineColor: c(o.outlineColor), textDecoration: o.textDecoration, fontWeight: o.fontWeight, fontStyle: o.fontStyle,
+    opacity: o.opacity, isWholeLine: !!o.isWholeLine, before: serializeAttachment(o.before, dark), after: serializeAttachment(o.after, dark) };
+}
+function createDecorationType(options) {
+  const key = `TextEditorDecorationType${++decorationCounter}`;
+  decorationTypes.set(key, options);
+  notify('decorations/type', { key, style: serializeDecorationStyle(options) });
+  return { key, dispose() { if (decorationTypes.delete(key)) notify('decorations/disposeType', { key }); } };
+}
+function resendDecorationTypes() { for (const [key, options] of decorationTypes) notify('decorations/type', { key, style: serializeDecorationStyle(options) }); }
+const serializeRange = (r) => ({ start: { line: r.start.line, character: r.start.character }, end: { line: r.end.line, character: r.end.character } });
+function hoverText(h) { if (!h) return undefined; const one = (m) => (typeof m === 'string' ? m : m && m.value !== undefined ? String(m.value) : ''); return (Array.isArray(h) ? h.map(one) : [one(h)]).filter(Boolean).join('\n\n') || undefined; }
+function setDecorations(doc, type, items) {
+  if (!type || !decorationTypes.has(type.key) || doc.isClosed) return;
+  const dark = isDarkTheme(); const list = [];
+  for (const it of (items || []).slice(0, 5000)) {
+    if (!it) continue;
+    const isRange = it.start && it.end && !it.range; const range = isRange ? it : it.range;
+    if (!range || !range.start || !range.end) continue;
+    const entry = { range: serializeRange(range) };
+    if (!isRange) {
+      if (it.renderOptions) { const ro = mergedThemable(it.renderOptions); entry.before = serializeAttachment(ro.before, dark); entry.after = serializeAttachment(ro.after, dark); }
+      entry.hover = hoverText(it.hoverMessage);
+    }
+    list.push(entry);
+  }
+  notify('decorations/set', { uri: doc.uri.toString(), key: type.key, items: list });
+}
+
+// ---------------------------------------------------------------- code actions and code lenses
+// Actions and lenses stay here (their arguments are live objects); the app gets ids to run them by.
+const codeActionStore = new Map();
+const codeLensStore = new Map();
+let codeItemCounter = 0;
+const stripIcons = (t) => String(t || '').replace(/\$\([\w~-]+\)\s*/g, '').trim();
+const rangesOverlap = (a, b) => !(a.end.line < b.start.line || (a.end.line === b.start.line && a.end.character < b.start.character) || b.end.line < a.start.line || (b.end.line === a.start.line && b.end.character < a.start.character));
 
 // ---------------------------------------------------------------- tree views
 function registerTree(viewId, provider) {
@@ -738,10 +834,10 @@ const window = {
   async withProgress(options, task) { const token = new CancellationTokenSource().token; return task({ report() {} }, token); },
   get activeTextEditor() { return state.activeEditor; }, get visibleTextEditors() { return state.activeEditor ? [state.activeEditor] : []; },
   get activeTerminal() { return [...terminals.values()].pop(); }, get terminals() { return [...terminals.values()]; }, state: { focused: true },
-  onDidChangeActiveTextEditor: emitters.activeEditor.event, onDidChangeVisibleTextEditors: new EventEmitter().event, onDidChangeTextEditorSelection: emitters.selection.event,
+  onDidChangeActiveTextEditor: emitters.activeEditor.event, onDidChangeVisibleTextEditors: emitters.visibleEditors.event, onDidChangeTextEditorSelection: emitters.selection.event,
   onDidChangeWindowState: new EventEmitter().event, onDidOpenTerminal: emitters.termOpen.event, onDidCloseTerminal: emitters.termClose.event, onDidChangeActiveTerminal: emitters.activeTerm.event,
   createTerminal,
-  createTextEditorDecorationType() { return { key: 'decoration', dispose() {} }; },
+  createTextEditorDecorationType(options) { return createDecorationType(options || {}); },
   createWebviewPanel,
   tabGroups,
   onDidChangeTextEditorVisibleRanges: new EventEmitter().event, onDidChangeTextEditorOptions: new EventEmitter().event, onDidChangeTextEditorViewColumn: new EventEmitter().event,
@@ -841,7 +937,7 @@ const workspace = {
     const created = new EventEmitter(); const changed = new EventEmitter(); const deleted = new EventEmitter();
     const { base, glob } = globBase(pattern); const re = globToRegExp(glob); let watcher;
     try {
-      if (base) watcher = fs.watch(base, { recursive: true }, (event, name) => {
+      if (base && fs.existsSync(base)) watcher = fs.watch(base, { recursive: true }, (event, name) => {
         if (!name) return; const rel = String(name).split(path.sep).join('/'); if (!re.test(rel) || /(^|\/)(\.git|node_modules)\//.test(rel)) return;
         const full = path.join(base, name); const uri = Uri.file(full); const exists = fs.existsSync(full);
         if (event === 'rename') { if (exists && !ignoreCreate) created.fire(uri); else if (!exists && !ignoreDelete) deleted.fire(uri); } else if (!ignoreChange) changed.fire(uri);
@@ -895,7 +991,8 @@ const languages = {
       set(a, b) { if (Array.isArray(a)) { for (const [uri, list] of a) { store.set(uri.toString(), { uri, diagnostics: list || [] }); publish(uri); } } else { store.set(a.toString(), { uri: a, diagnostics: b || [] }); publish(a); } },
       delete(uri) { store.delete(uri.toString()); notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); diagnosticChangeEmitter.fire({ uris: [uri] }); },
       clear() { const uris = [...store.values()].map((v) => v.uri); for (const uri of uris) notify('diagnostics/publish', { uri: uri.toString(), owner: name, diagnostics: [] }); store.clear(); if (uris.length) diagnosticChangeEmitter.fire({ uris }); },
-      forEach(cb) { for (const { uri, diagnostics } of store.values()) cb(uri, diagnostics, this); },
+      forEach(cb) { for (const { uri, diagnostics } of [...store.values()]) cb(uri, diagnostics, this); },
+      [Symbol.iterator]() { return [...store.values()].map(({ uri, diagnostics }) => [uri, diagnostics])[Symbol.iterator](); },
       get(uri) { return (store.get(uri.toString()) || {}).diagnostics; }, has(uri) { return store.has(uri.toString()); }, dispose() { this.clear(); diagnosticCollections.delete(name); },
     };
   },
@@ -920,7 +1017,13 @@ const languages = {
   createLanguageStatusItem(id, selector) { return { id, selector, name: undefined, text: '', detail: undefined, severity: LanguageStatusSeverity.Information, command: undefined, busy: false, accessibilityInformation: undefined, dispose() {} }; },
 };
 // Every other register*Provider just records nothing and returns a Disposable.
-for (const name of ['registerCodeActionsProvider', 'registerCodeLensProvider', 'registerDocumentRangeFormattingEditProvider', 'registerOnTypeFormattingEditProvider', 'registerRenameProvider', 'registerDocumentSymbolProvider', 'registerWorkspaceSymbolProvider', 'registerReferenceProvider', 'registerImplementationProvider', 'registerTypeDefinitionProvider', 'registerDeclarationProvider', 'registerDocumentHighlightProvider', 'registerDocumentLinkProvider', 'registerColorProvider', 'registerFoldingRangeProvider', 'registerSelectionRangeProvider', 'registerSignatureHelpProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider', 'registerDocumentSemanticTokensProvider', 'registerDocumentRangeSemanticTokensProvider', 'registerLinkedEditingRangeProvider', 'registerEvaluatableExpressionProvider', 'registerInlineValuesProvider', 'registerCallHierarchyProvider', 'registerTypeHierarchyProvider', 'registerDocumentDropEditProvider']) {
+languages.registerCodeActionsProvider = (selector, provider) => { const entry = { selector, provider }; providers.codeAction.push(entry); return new Disposable(() => { providers.codeAction = providers.codeAction.filter((e) => e !== entry); }); };
+languages.registerCodeLensProvider = (selector, provider) => {
+  const entry = { selector, provider }; providers.codeLens.push(entry);
+  const sub = provider.onDidChangeCodeLenses ? provider.onDidChangeCodeLenses(() => notify('codeLens/changed', {})) : undefined;
+  return new Disposable(() => { providers.codeLens = providers.codeLens.filter((e) => e !== entry); if (sub) sub.dispose(); });
+};
+for (const name of ['registerDocumentRangeFormattingEditProvider', 'registerOnTypeFormattingEditProvider', 'registerRenameProvider', 'registerDocumentSymbolProvider', 'registerWorkspaceSymbolProvider', 'registerReferenceProvider', 'registerImplementationProvider', 'registerTypeDefinitionProvider', 'registerDeclarationProvider', 'registerDocumentHighlightProvider', 'registerDocumentLinkProvider', 'registerColorProvider', 'registerFoldingRangeProvider', 'registerSelectionRangeProvider', 'registerSignatureHelpProvider', 'registerInlayHintsProvider', 'registerInlineCompletionItemProvider', 'registerDocumentSemanticTokensProvider', 'registerDocumentRangeSemanticTokensProvider', 'registerLinkedEditingRangeProvider', 'registerEvaluatableExpressionProvider', 'registerInlineValuesProvider', 'registerCallHierarchyProvider', 'registerTypeHierarchyProvider', 'registerDocumentDropEditProvider']) {
   languages[name] = () => new Disposable(() => {});
 }
 
@@ -1328,7 +1431,7 @@ function workspaceContains(ext) {
 const handlers = {
   async initialize(params) {
     state.root = params.workspaceFolder || null; state.extensionsRoot = params.extensionsRoot; state.dataRoot = params.dataRoot || state.dataRoot; state.settings = params.settings || {};
-    state.extensions = loadExtensions(state.extensionsRoot); defaultsCache = null; settingsChanged();
+    state.extensions = loadExtensions(state.extensionsRoot); defaultsCache = null; contributedColors = null; settingsChanged();
     env.appRoot = prepareAppRoot(path.join(state.dataRoot, 'app-root'));
     state.started = true;
     const summary = state.extensions.map((e) => ({
@@ -1353,7 +1456,7 @@ const handlers = {
   },
   async 'documents/save'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isDirty = false; if (typeof p.text === 'string') { doc._text = p.text; doc._lines = null; } emitters.saveDoc.fire(doc); },
   async 'documents/close'(p) { const doc = documentFor(p.uri); if (!doc) return; doc.isClosed = true; const tab = makeTab(doc); state.documents.delete(doc.uri.toString()); emitters.closeDoc.fire(doc); fireTabs([], [tab]); },
-  async 'configuration/changed'(p) { const kind = colorThemeKind(); state.settings = p.settings || {}; settingsChanged(); if (colorThemeKind() !== kind) emitters.theme.fire({ kind: colorThemeKind() }); emitters.config.fire({ affectsConfiguration: () => true }); },
+  async 'configuration/changed'(p) { const kind = colorThemeKind(); state.settings = p.settings || {}; settingsChanged(); if (colorThemeKind() !== kind) { resendDecorationTypes(); emitters.theme.fire({ kind: colorThemeKind() }); } emitters.config.fire({ affectsConfiguration: () => true }); },
   async 'commands/execute'(p) {
     if (!commandsMap.has(p.command)) await activateByEvent(`onCommand:${p.command}`);
     if (!commandsMap.has(p.command)) throw new Error(`Command '${p.command}' not found`);
@@ -1395,15 +1498,85 @@ const handlers = {
   async 'terminal/closed'(p) { const t = terminals.get(p.id); if (t) { terminals.delete(p.id); emitters.termClose.fire(t); } },
   async 'editor/state'(p) {
     const doc = p.uri ? documentFor(p.uri) : undefined; const prev = state.activeEditor;
-    if (!doc) { if (prev) { state.activeEditor = undefined; emitters.activeEditor.fire(undefined); } return; }
+    if (!doc) { if (prev) { state.activeEditor = undefined; emitters.activeEditor.fire(undefined); emitters.visibleEditors.fire([]); } return; }
     const selections = (p.selections || []).map(toSelection); if (!selections.length) selections.push(new Selection(0, 0, 0, 0));
     if (prev && prev.document === doc) { prev.selections = selections; emitters.selection.fire({ textEditor: prev, selections, kind: 1 }); return; }
-    state.activeEditor = makeEditor(doc, selections); emitters.activeEditor.fire(state.activeEditor); fireTabs([], [], [makeTab(doc)]);
+    state.activeEditor = makeEditor(doc, selections); emitters.activeEditor.fire(state.activeEditor); emitters.visibleEditors.fire([state.activeEditor]); fireTabs([], [], [makeTab(doc)]);
   },
   async 'tree/children'(p) { return { items: await treeChildren(p.viewId, p.element) }; },
   async 'tree/invoke'(p) {
     const tree = treeViews.get(p.viewId); if (!tree) return; const element = tree.handles.get(p.handle); const item = await tree.provider.getTreeItem(element);
     if (item && item.command) await commands.executeCommand(item.command.command, ...(item.command.arguments || []));
+  },
+  // The app's own language servers' diagnostics: visible to getDiagnostics/onDidChangeDiagnostics, never published back.
+  async 'diagnostics/languageServer'(p) {
+    const uri = Uri.parse(p.uri); const key = uri.toString();
+    let store = diagnosticCollections.get('\u0000ulna-language-servers');
+    if (!store) { store = new Map(); diagnosticCollections.set('\u0000ulna-language-servers', store); }
+    const list = (p.diagnostics || []).map((d) => {
+      const r = d.range || {}; const s = r.start || {}; const e = r.end || {};
+      const diag = new Diagnostic(new Range(s.line || 0, s.character || 0, e.line || 0, e.character || 0), String(d.message || ''), Math.max(0, (d.severity || 1) - 1));
+      if (d.source) diag.source = d.source; if (d.code != null) diag.code = d.code;
+      return diag;
+    });
+    if (list.length) store.set(key, { uri, diagnostics: list }); else if (!store.delete(key)) return;
+    diagnosticChangeEmitter.fire({ uris: [uri] });
+  },
+  async 'languages/provideCodeActions'(p) {
+    const doc = documentFor(p.uri); if (!doc || !providers.codeAction.length) return { actions: [] };
+    codeActionStore.clear();
+    const range = new Range(p.range.start.line, p.range.start.character, p.range.end.line, p.range.end.character);
+    const diagnostics = languages.getDiagnostics(doc.uri).filter((d) => d && d.range && rangesOverlap(d.range, range));
+    const context = { diagnostics, only: undefined, triggerKind: 1 };
+    const out = [];
+    for (const { selector, provider } of providers.codeAction) {
+      if (!selectorScore(selector, doc) || typeof provider.provideCodeActions !== 'function') continue;
+      try {
+        const result = (await provider.provideCodeActions(doc, range, context, new CancellationTokenSource().token)) || [];
+        for (const action of result) {
+          if (!action || action.disabled || !action.title) continue;
+          const id = ++codeItemCounter; codeActionStore.set(id, { action, provider });
+          const kind = action.kind && typeof action.kind === 'object' ? action.kind.value : typeof action.command === 'string' ? undefined : action.kind;
+          out.push({ id, title: stripIcons(action.title), kind, isPreferred: !!action.isPreferred });
+        }
+      } catch (e) { log('Extension Host', `Code action provider failed: ${e.stack || e}`); }
+    }
+    out.sort((a, b) => (b.isPreferred ? 1 : 0) - (a.isPreferred ? 1 : 0));
+    return { actions: out.slice(0, 100) };
+  },
+  async 'languages/runCodeAction'(p) {
+    const entry = codeActionStore.get(p.id); if (!entry) return { ok: false };
+    let { action } = entry;
+    try {
+      if (typeof action.command === 'string') { await commands.executeCommand(action.command, ...(action.arguments || [])); return { ok: true }; }
+      if (!action.edit && typeof entry.provider.resolveCodeAction === 'function') action = (await entry.provider.resolveCodeAction(action, new CancellationTokenSource().token)) || action;
+      if (action.edit) await workspace.applyEdit(action.edit);
+      if (action.command && action.command.command) await commands.executeCommand(action.command.command, ...(action.command.arguments || []));
+      return { ok: true };
+    } catch (e) { log('Extension Host', `Code action failed: ${e.stack || e}`); return { ok: false }; }
+  },
+  async 'languages/provideCodeLenses'(p) {
+    const doc = documentFor(p.uri); if (!doc || !providers.codeLens.length) return { lenses: [] };
+    for (const [id, entry] of codeLensStore) if (entry.uri === doc.uri.toString()) codeLensStore.delete(id);
+    const out = [];
+    for (const { selector, provider } of providers.codeLens) {
+      if (!selectorScore(selector, doc) || typeof provider.provideCodeLenses !== 'function') continue;
+      try {
+        const lenses = ((await provider.provideCodeLenses(doc, new CancellationTokenSource().token)) || []).slice(0, 500);
+        for (let lens of lenses) {
+          if (!lens || !lens.range) continue;
+          if (!lens.command && typeof provider.resolveCodeLens === 'function') { try { lens = (await provider.resolveCodeLens(lens, new CancellationTokenSource().token)) || lens; } catch (_) { continue; } }
+          const title = lens.command && stripIcons(lens.command.title); if (!title) continue;
+          const id = ++codeItemCounter; codeLensStore.set(id, { uri: doc.uri.toString(), command: lens.command });
+          out.push({ id, line: lens.range.start.line, title });
+        }
+      } catch (e) { log('Extension Host', `Code lens provider failed: ${e.stack || e}`); }
+    }
+    return { lenses: out };
+  },
+  async 'languages/runCodeLens'(p) {
+    const entry = codeLensStore.get(p.id); if (!entry || !entry.command || !entry.command.command) return { ok: false };
+    try { await commands.executeCommand(entry.command.command, ...(entry.command.arguments || [])); return { ok: true }; } catch (e) { log('Extension Host', `Code lens command failed: ${e.stack || e}`); return { ok: false }; }
   },
   async 'languages/provideFormatting'(p) {
     const doc = documentFor(p.uri); if (!doc) return { edits: [] };

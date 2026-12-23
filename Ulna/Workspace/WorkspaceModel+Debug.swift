@@ -14,6 +14,7 @@ extension WorkspaceModel {
     /// Hooks a newly opened document's gutter up to the breakpoints.
     func attachDebugger(to document: EditorDocument) {
         let editor = document.editor
+        editor.onCodeLensClick = { [weak self] lens in self?.extensionHost.runCodeLens(lens.id) }
         editor.textView.onFocus = { [weak self, weak document] in
             guard let self, let document else { return }
             self.focusPane(document)
@@ -34,6 +35,7 @@ extension WorkspaceModel {
         editor.onLinesShifted = { [weak self, weak document] line, removed, added, atStart in
             guard let self, let document else { return }
             self.debug.shift(document.url, editLine: line, removedLines: removed, addedLines: added, atLineStart: atStart)
+            self.extensionHost.shiftDecorations(document.url, editLine: line, removedLines: removed, addedLines: added, atLineStart: atStart)
             self.refreshDebugDecorations(document)
         }
         refreshDebugDecorations(document)

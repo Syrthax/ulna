@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import UlnaCore
 
 /// Debug builds only: `-UlnaDebugSnapshot /path/prefix` writes `<prefix>.png` (the window drawn by AppKit
 /// itself, so no Screen Recording permission is needed) and `<prefix>.txt` (editor view frames) after launch.
@@ -61,6 +62,19 @@ enum DebugSnapshot {
                 workspace.activeDocument?.editor.goTo(line: defaults.integer(forKey: "UlnaDebugScrollToLine"))
             }
             if defaults.bool(forKey: "UlnaDebugStart") { workspace.startOrContinueDebugging() }
+            // `-UlnaDebugInstallExtensions publisher.name,…` installs from Open VSX like the Install button.
+            for id in (defaults.string(forKey: "UlnaDebugInstallExtensions") ?? "").split(separator: ",") {
+                let parts = id.split(separator: ".", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                Task {
+                    if let item = await OpenVSXClient.lookup(namespace: parts[0], name: parts[1]) {
+                        ExtensionsModel.shared.install(item)
+                    }
+                }
+            }
+            if let command = defaults.string(forKey: "UlnaDebugRunCommand") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { PaletteCommands.run(command, in: workspace) }
+            }
         }
     }
 
@@ -104,6 +118,17 @@ enum DebugSnapshot {
                 var line = String(repeating: "  ", count: depth) + "\(name) frame=\(view.frame) hidden=\(view.isHidden)"
                 if let textView = view as? NSTextView {
                     line += " len=\(textView.string.count) container=\(textView.textContainer?.size ?? .zero)"
+                    line += " origin=\(textView.textContainerOrigin) inset=\(textView.textContainerInset)"
+                    let clip = textView.enclosingScrollView?.contentView
+                    line += " clip=\(clip?.bounds ?? .zero) clipFrame=\(clip?.frame ?? .zero)"
+                    if let layout = textView.textLayoutManager {
+                        var frames: [String] = []
+                        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: []) { fragment in
+                            frames.append("\(fragment.layoutFragmentFrame)")
+                            return frames.count < 3
+                        }
+                        line += " fragments=\(frames)"
+                    }
                     line += " visible=\(textView.visibleRect) textColor=\(String(describing: textView.textColor))"
                 }
                 lines.append(line)

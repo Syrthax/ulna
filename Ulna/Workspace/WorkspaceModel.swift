@@ -74,6 +74,7 @@ final class WorkspaceModel {
     @ObservationIgnored var blameTask: Task<Void, Never>?
     @ObservationIgnored var inlayTask: Task<Void, Never>?
     @ObservationIgnored var symbolsTask: Task<Void, Never>?
+    @ObservationIgnored var codeLensTask: Task<Void, Never>?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: FileSystemWatcher?
     @ObservationIgnored private var indexDebounce: Task<Void, Never>?
@@ -155,6 +156,7 @@ final class WorkspaceModel {
         language?.shutdown()
         search.clear()
         language = LanguageService(root: url)
+        language?.onDiagnostics = { [weak self] url, items in self?.extensionHost.languageServerDiagnostics(url, items) }
         language?.applyEdit = { [weak self] edit in self?.apply(edit) ?? false }
         for document in documents { language?.didOpen(document) }
         treeGeneration += 1

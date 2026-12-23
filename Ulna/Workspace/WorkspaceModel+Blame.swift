@@ -53,6 +53,26 @@ extension WorkspaceModel {
     }
 }
 
+/// Code lenses from extensions ("Run test", "3 references"), above their lines.
+extension WorkspaceModel {
+    func updateCodeLenses() {
+        codeLensTask?.cancel()
+        guard let document = activeDocument else { return }
+        guard Preferences.codeLens else {
+            document.editor.applyCodeLenses([])
+            return
+        }
+        let version = document.version
+        codeLensTask = Task { [weak self, weak document] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self, let document else { return }
+            let lenses = await self.extensionHost.codeLenses(for: document)
+            guard !Task.isCancelled, document.version == version else { return }
+            document.editor.applyCodeLenses(lenses)
+        }
+    }
+}
+
 /// The active file's outline, for breadcrumbs and sticky scroll.
 extension WorkspaceModel {
     func updateSymbols() {

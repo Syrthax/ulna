@@ -45,6 +45,12 @@ final class SyntaxHighlighter {
         painted = nil
     }
 
+    /// Paint the visible lines again (decoration colours changed).
+    func repaint() {
+        painted = nil
+        highlightVisible()
+    }
+
     func invalidateAll() {
         cache.reset()
         painted = nil
@@ -96,6 +102,11 @@ final class SyntaxHighlighter {
                 else { continue }
                 layoutManager.addRenderingAttribute(.foregroundColor, value: SyntaxColors.color(for: token.kind), for: range)
             }
+        }
+        // Extension decorations that colour text win over syntax colours, as in VS Code.
+        for run in controller.decorationColourRuns(from: start, to: end) {
+            guard let range = controller.textRange(for: NSIntersectionRange(run.range, NSRange(location: start, length: end - start))) else { continue }
+            layoutManager.addRenderingAttribute(.foregroundColor, value: run.color, for: range)
         }
     }
 

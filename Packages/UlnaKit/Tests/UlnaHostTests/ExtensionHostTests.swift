@@ -93,6 +93,67 @@ actor EventLog {
         await client.shutdown()
     }
 
+    /// Decorations reach the app with theme colours resolved; code actions and lenses run by id with their live arguments.
+    @Test func decorationsCodeActionsAndLenses() async throws {
+        let extensions = FileManager.default.temporaryDirectory.appendingPathComponent("ulna-hostext-\(UUID().uuidString)")
+        let folder = extensions.appendingPathComponent("ulna-test.decor-1.0.0")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["package.json", "extension.js"] {
+            try FileManager.default.copyItem(at: Self.root.appendingPathComponent("DecorFixture/\(name)"), to: folder.appendingPathComponent(name))
+        }
+        defer { try? FileManager.default.removeItem(at: extensions) }
+        let messages = LockedBox<[String]>([])
+        let requests = LockedBox<[String]>([])
+        guard let (client, log, data) = try await makeClient(extensions: extensions, messages: messages, requests: requests) else { return }
+        defer { try? FileManager.default.removeItem(at: data) }
+        await client.start()
+        #expect(await log.wait { if case .extensionStatus("ulna-test.decor", "active", _) = $0 { true } else { false } })
+
+        // The type's style, with a contributed colour that points at another contributed colour, and a built-in one.
+        #expect(await log.wait {
+            guard case .notification("decorations/type", let p) = $0 else { return false }
+            return p["style"]?["backgroundColor"]?.string == "#112233" && p["style"]?["color"]?.string == "#F14C4C"
+                && p["style"]?["after"]?["contentText"]?.string == " ← here" && p["style"]?["border"]?.string == "1px solid red"
+        })
+        let uri = "file:///tmp/decor.txt"
+        await client.openDocument(uri: uri, languageId: "plaintext", version: 1, text: "hello world\nsecond line")
+        #expect(await log.wait { _ in messages.value.contains("iterated 1") })
+        await client.send("editor/state", ["uri": .string(uri), "selections": [["anchor": ["line": 0, "character": 0], "active": ["line": 0, "character": 0]]]])
+        #expect(await log.wait {
+            guard case .notification("decorations/set", let p) = $0, p["uri"]?.string == uri, let item = p["items"]?.array?.first else { return false }
+            return item["range"]?["end"]?["character"]?.int == 5 && item["after"]?["contentText"]?.string == " instance" && item["hover"]?.string == "**why**"
+        })
+
+        // Quick fixes: the disabled one is left out; running one applies its edit through the app.
+        let range: JSONValue = ["start": ["line": 0, "character": 1], "end": ["line": 0, "character": 1]]
+        let actions = await client.call("languages/provideCodeActions", ["uri": .string(uri), "range": range])?["actions"]?.array ?? []
+        #expect(actions.map { $0["title"]?.string } == ["Replace (1 diagnostic)"])
+        #expect(actions.first?["kind"]?.string == "quickfix")
+        let run = await client.call("languages/runCodeAction", ["id": actions.first?["id"] ?? .null])
+        #expect(run?["ok"]?.bool == true)
+        #expect(requests.value.contains("editor/applyEdits"))
+
+        // Code lenses: resolved, icons stripped, the command gets its original (non-JSON) argument.
+        let lenses = await client.call("languages/provideCodeLenses", ["uri": .string(uri)])?["lenses"]?.array ?? []
+        #expect(lenses.map { $0["title"]?.string } == ["3 references"])
+        #expect(lenses.first?["line"]?.int == 1)
+        _ = await client.call("languages/runCodeLens", ["id": lenses.first?["id"] ?? .null])
+        #expect(try await client.execute(command: "decor.lensArgument").bool == true)
+
+        // The app's language-server problems are visible to extensions (Error Lens) but never echoed back.
+        await client.send("diagnostics/languageServer", ["uri": .string(uri), "diagnostics": [
+            ["range": range, "severity": 2, "message": "from clangd", "source": "clangd"],
+        ]])
+        var seen: [String: [Diagnostic]] = [:]
+        for _ in 0..<40 where !seen.values.flatMap({ $0 }).contains(where: { $0.message == "from clangd" }) {
+            try await Task.sleep(for: .milliseconds(50))
+            seen = await client.bridgeDiagnostics(uri: uri)
+        }
+        #expect(seen.values.flatMap { $0 }.contains { $0.message == "from clangd" && $0.severity == .warning && $0.source == "clangd" })
+        #expect(await !log.wait(timeout: 1) { if case .diagnostics(_, let owner, _) = $0 { owner.contains("ulna-language-servers") } else { false } })
+        await client.shutdown()
+    }
+
     @Test func restartsAfterCrashAndReplaysDocuments() async throws {
         let extensions = try installFixture()
         defer { try? FileManager.default.removeItem(at: extensions) }

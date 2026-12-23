@@ -44,6 +44,13 @@ final class ExtensionHostModel {
     private(set) var prompts: [HostPrompt] = []
     private var diagnosticsByOwner: [String: [URL: [Diagnostic]]] = [:]
     private(set) var diagnosticsRevision = 0
+    /// Bumped when an extension sets or clears decorations; editors redraw from `decorations(for:)`.
+    private(set) var decorationsRevision = 0
+    /// Bumped when an extension says its code lenses changed.
+    private(set) var codeLensRevision = 0
+    @ObservationIgnored private var serverDiagnostics: [URL: [Diagnostic]] = [:]
+    @ObservationIgnored private var decorationStyles: [String: DecorationStyle] = [:]
+    @ObservationIgnored private var decorationItems: [URL: [String: [DecorationItem]]] = [:]
 
     private(set) var containers: [HostViewContainer] = []
     private(set) var webviews: [String: WebviewController] = [:]
@@ -149,6 +156,17 @@ final class ExtensionHostModel {
         return merged
     }
 
+    /// Every extension decoration on a file, types in creation order (later ones draw on top, as in VS Code).
+    func decorations(for url: URL) -> [ExtensionDecoration] {
+        _ = decorationsRevision
+        guard let byType = decorationItems[url.standardizedFileURL] else { return [] }
+        let keys = byType.keys.sorted { $0.count != $1.count ? $0.count < $1.count : $0 < $1 }
+        return keys.flatMap { key -> [ExtensionDecoration] in
+            guard let style = decorationStyles[key], let items = byType[key] else { return [] }
+            return items.map { ExtensionDecoration(style: style, item: $0) }
+        }
+    }
+
     func diagnostics(for url: URL) -> [Diagnostic] {
         diagnosticsByOwner.values.flatMap { $0[url.standardizedFileURL] ?? [] }
     }
@@ -223,6 +241,9 @@ final class ExtensionHostModel {
         statusItems = [:]
         diagnosticsByOwner = [:]
         diagnosticsRevision += 1
+        decorationStyles = [:]
+        decorationItems = [:]
+        decorationsRevision += 1
         nodeVersion = ""
         containers = []
         for controller in webviews.values { controller.teardown() }
@@ -289,6 +310,7 @@ final class ExtensionHostModel {
         let key = uri(document)
         changeTasks.removeValue(forKey: key)?.task.cancel()
         openDocuments[key] = nil
+        if decorationItems.removeValue(forKey: document.url.standardizedFileURL) != nil { decorationsRevision += 1 }
         guard let client else { return }
         Task { await client.closeDocument(uri: key) }
     }
@@ -360,6 +382,8 @@ final class ExtensionHostModel {
         switch event {
         case .state(let new):
             state = new
+            // A new host process knows nothing yet: give it the language servers' problems again.
+            if new == .running { for (url, items) in serverDiagnostics { sendServerDiagnostics(url, items) } }
             if case .failed(let reason) = new { problem = reason }
             if new == .restarting { statusItems = [:] }
         case .loaded(let list, let all, let node):
@@ -520,6 +544,25 @@ final class ExtensionHostModel {
 
     private func handleNotification(_ method: String, _ params: JSONValue) {
         switch method {
+        case "decorations/type":
+            guard let key = params["key"]?.string else { return }
+            decorationStyles[key] = DecorationStyle(json: params["style"])
+            decorationsRevision += 1
+        case "decorations/disposeType":
+            guard let key = params["key"]?.string else { return }
+            decorationStyles[key] = nil
+            for url in decorationItems.keys { decorationItems[url]?[key] = nil }
+            decorationsRevision += 1
+        case "decorations/set":
+            guard let key = params["key"]?.string, let text = params["uri"]?.string,
+                  let url = URL(string: text)?.standardizedFileURL, url.isFileURL else { return }
+            let items = (params["items"]?.array ?? []).compactMap(DecorationItem.init(json:))
+            let old = decorationItems[url]?[key] ?? []
+            guard items != old else { return }
+            decorationItems[url, default: [:]][key] = items.isEmpty ? nil : items
+            decorationsRevision += 1
+        case "codeLens/changed":
+            codeLensRevision += 1
         case "views/update":
             containers = (params["containers"]?.array ?? []).compactMap { HostViewContainer(json: $0) }
         case "webview/create":
@@ -658,6 +701,68 @@ final class ExtensionHostModel {
             return (TextSpan(start: TextPosition(line: sl, character: sc), end: TextPosition(line: el, character: ec)), raw["text"]?.string ?? "")
         }
         return applyEdits(url, edits)
+    }
+
+    /// Keeps decorations on their text through an edit that added or removed lines, until the extension sends new ones.
+    func shiftDecorations(_ url: URL, editLine: Int, removedLines: Int, addedLines: Int, atLineStart: Bool) {
+        let url = url.standardizedFileURL
+        guard addedLines != removedLines, let byType = decorationItems[url] else { return }
+        decorationItems[url] = byType.mapValues { items in
+            items.compactMap { $0.shifted(editLine: editLine, removedLines: removedLines, addedLines: addedLines, atLineStart: atLineStart) }
+        }
+        decorationsRevision += 1
+    }
+
+    // MARK: - Language server diagnostics
+
+    /// Ulna's own language servers' problems, mirrored into `vscode.languages.getDiagnostics` (not published back).
+    func languageServerDiagnostics(_ url: URL, _ items: [Diagnostic]) {
+        let url = url.standardizedFileURL
+        guard serverDiagnostics[url] ?? [] != items else { return }
+        serverDiagnostics[url] = items.isEmpty ? nil : items
+        sendServerDiagnostics(url, items)
+    }
+
+    private func sendServerDiagnostics(_ url: URL, _ items: [Diagnostic]) {
+        guard let client, state == .running else { return }
+        let list: [JSONValue] = items.prefix(1000).map { item in
+            var json: [String: JSONValue] = [
+                "range": item.range.json, "severity": .int(item.severity.rawValue), "message": .string(item.message),
+            ]
+            if let source = item.source { json["source"] = .string(source) }
+            if let code = item.code { json["code"] = .string(code) }
+            return .object(json)
+        }
+        Task { await client.send("diagnostics/languageServer", ["uri": .string(url.absoluteString), "diagnostics": .array(list)]) }
+    }
+
+    // MARK: - Code actions and lenses
+
+    /// Extensions' quick fixes for a range (their own diagnostics there are matched up in the host).
+    func codeActions(for document: EditorDocument, range: TextSpan) async -> [HostCodeAction] {
+        guard let client, state == .running else { return [] }
+        flushChange(document)
+        let reply = await client.call("languages/provideCodeActions", ["uri": .string(uri(document)), "range": range.json], timeout: .seconds(5))
+        return (reply?["actions"]?.array ?? []).compactMap(HostCodeAction.init(json:))
+    }
+
+    func runCodeAction(_ id: Int) {
+        guard let client else { return }
+        flushAllChanges()
+        Task { _ = await client.call("languages/runCodeAction", ["id": .int(id)], timeout: .seconds(30)) }
+    }
+
+    func codeLenses(for document: EditorDocument) async -> [HostCodeLens] {
+        guard let client, state == .running else { return [] }
+        flushChange(document)
+        let reply = await client.call("languages/provideCodeLenses", ["uri": .string(uri(document))], timeout: .seconds(5))
+        return (reply?["lenses"]?.array ?? []).compactMap(HostCodeLens.init(json:))
+    }
+
+    func runCodeLens(_ id: Int) {
+        guard let client else { return }
+        flushAllChanges()
+        Task { _ = await client.call("languages/runCodeLens", ["id": .int(id)], timeout: .seconds(30)) }
     }
 
     /// Asks formatter extensions. True when one returned edits.

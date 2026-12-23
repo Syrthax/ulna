@@ -1,5 +1,6 @@
 import AppKit
 import UlnaCore
+import UlnaHost
 import UlnaLSP
 
 /// Draws wavy squiggles under diagnostic ranges, on top of the text view. Purely visual: it reads layout
@@ -16,6 +17,11 @@ final class DiagnosticOverlayView: NSView {
     private var foldMarkers: [(rect: NSRect, index: Int)] = []
     /// Where each "Accept Current / Incoming / Both" label was last drawn, for clicks.
     private var conflictLabels: [(rect: NSRect, block: ConflictBlock, resolution: ConflictBlock.Resolution)] = []
+    /// Where text after each line ends (decorations), so blame and later decorations go after it.
+    var lineTrailingX: [Int: CGFloat] = [:]
+    /// Where each code lens was last drawn, for clicks; the one under the pointer is drawn as a link.
+    var codeLensLabels: [(rect: NSRect, lens: HostCodeLens)] = []
+    var hoveredCodeLens: Int? { didSet { if hoveredCodeLens != oldValue { needsDisplay = true } } }
 
     func conflictAction(at point: NSPoint) -> (block: ConflictBlock, resolution: ConflictBlock.Resolution)? {
         conflictLabels.first { $0.rect.insetBy(dx: -2, dy: -2).contains(point) }.map { ($0.block, $0.resolution) }
@@ -56,6 +62,8 @@ final class DiagnosticOverlayView: NSView {
         drawSelections(controller, layoutManager, origin: origin, visible: visible)
         drawBrackets(controller, layoutManager, origin: origin, visible: visible)
         drawFoldMarkers(controller, layoutManager, origin: origin, visible: visible)
+        drawExtensionDecorations(controller, layoutManager, origin: origin, visible: visible)
+        drawCodeLenses(controller, layoutManager, origin: origin, visible: visible)
         drawBlame(controller, layoutManager, origin: origin, visible: visible)
         drawInlayHints(controller, layoutManager, origin: origin, visible: visible)
 
@@ -108,7 +116,7 @@ final class DiagnosticOverlayView: NSView {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]
         let text = blame.text as NSString
         let size = text.size(withAttributes: attributes)
-        let x = anchor.maxX + 28
+        let x = max(anchor.maxX + 28, (lineTrailingX[blame.line] ?? 0) + 16)
         let available = bounds.width - x - 12
         guard available > 60 else { return }
         let rect = NSRect(x: x, y: anchor.midY - size.height / 2, width: min(size.width, available), height: size.height)
@@ -327,7 +335,7 @@ final class DiagnosticOverlayView: NSView {
         }
     }
 
-    private static func squiggle(from start: CGFloat, to end: CGFloat, y: CGFloat) {
+    static func squiggle(from start: CGFloat, to end: CGFloat, y: CGFloat) {
         let path = NSBezierPath()
         let step: CGFloat = 2
         let amplitude: CGFloat = 1.2

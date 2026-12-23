@@ -71,10 +71,14 @@ extension EditorController {
 
     /// Characters typed next to a hint must not inherit its room or label.
     func sanitizedTypingAttributes(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-        guard attributes[.ulnaInlayHint] != nil || attributes[.kern] != nil else { return attributes }
+        let spaced = (attributes[.paragraphStyle] as? NSParagraphStyle).map { $0.paragraphSpacingBefore > 0 || $0.paragraphSpacing > 0 } ?? false
+        guard attributes[.ulnaInlayHint] != nil || attributes[.kern] != nil || spaced || attributes[.ulnaCodeLens] != nil else { return attributes }
         var clean = attributes
+        clean[.ulnaCodeLens] = nil
         clean[.ulnaInlayHint] = nil
         clean[.kern] = nil
+        // Room made above a line (code lens, review) belongs to that line, not to text typed after it.
+        if spaced { clean[.paragraphStyle] = nil }
         return clean
     }
 }

@@ -13,6 +13,8 @@ final class LanguageService {
     /// Server status per language, for the status bar.
     private(set) var status: [LanguageID: String] = [:]
     var lastMessage: String?
+    /// Every change to a file's diagnostics, so extensions see them too (Error Lens shows them inline).
+    @ObservationIgnored var onDiagnostics: ((URL, [Diagnostic]) -> Void)?
     /// Applies an edit a server sends on its own (`workspace/applyEdit`). Set by the workspace.
     @ObservationIgnored var applyEdit: ((WorkspaceEdit) -> Bool)?
 
@@ -109,6 +111,7 @@ final class LanguageService {
     func didClose(_ document: EditorDocument) {
         changeTasks.removeValue(forKey: document.id)?.cancel()
         diagnostics[document.url] = nil
+        onDiagnostics?(document.url, [])
         let url = document.url
         Task { await server(for: document)?.close(url) }
     }
@@ -231,7 +234,9 @@ final class LanguageService {
     private func handle(config: ServerConfig, event: LanguageServerEvent) {
         switch event {
         case .diagnostics(let url, _, let items):
-            diagnostics[url.standardizedFileURL] = items.sorted { $0.range.start < $1.range.start }
+            let sorted = items.sorted { $0.range.start < $1.range.start }
+            diagnostics[url.standardizedFileURL] = sorted
+            onDiagnostics?(url.standardizedFileURL, sorted)
         case .state(let state):
             for language in config.languages {
                 status[language] = state == .running ? config.name : "\(config.name): \(state.label)"

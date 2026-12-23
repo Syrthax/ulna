@@ -269,6 +269,7 @@ private struct GutterAndSessionObservers: ViewModifier {
                 workspace.updateBlame()
                 workspace.updateInlayHints()
                 workspace.updateSymbols()
+                workspace.updateCodeLenses()
                 workspace.scheduleSessionSave()
             }
             .onChange(of: workspace.git.revision) { _, _ in
@@ -280,6 +281,13 @@ private struct GutterAndSessionObservers: ViewModifier {
                 workspace.updateBlame()
                 workspace.updateInlayHints()
                 workspace.updateSymbols()
+                workspace.updateCodeLenses()
+            }
+            .onChange(of: workspace.extensionHost.codeLensRevision) { _, _ in workspace.updateCodeLenses() }
+            .onChange(of: workspace.extensionHost.state) { _, new in
+                // A host that just started (or restarted) doesn't know which editor is showing.
+                if new == .running { workspace.extensionHost.editorState(workspace.activeDocument) }
+                workspace.updateCodeLenses()
             }
             .onChange(of: workspace.git.availability) { _, _ in workspace.refreshGutters() }
             .onChange(of: workspace.sidebarMode) { _, _ in workspace.scheduleSessionSave() }
@@ -375,7 +383,8 @@ private struct EditorPane: View {
             } else {
                 EditorHost(
                     document: document, bottomInset: bottomInset,
-                    diagnostics: workspace.diagnostics(for: document), takesFocus: isActive
+                    diagnostics: workspace.diagnostics(for: document),
+                    decorations: workspace.extensionHost.decorations(for: document.url), takesFocus: isActive
                 )
                 .overlay(alignment: .top) {
                     if stickyScroll { StickyScrollHeader(document: document) }

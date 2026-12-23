@@ -23,6 +23,8 @@ final class UlnaTextView: NSTextView {
     var onToggleCursor: ((Int) -> Void)?
     /// A click on a fold's "⋯" marker.
     var onFoldMarkerClick: ((NSPoint) -> Bool)?
+    /// The pointer moved; true when it's over something clickable drawn by the overlay (a code lens).
+    var onPointerMove: ((NSPoint) -> Bool)?
     /// The user put the keyboard here (click, Tab into it): the split editor makes this pane active.
     var onFocus: (() -> Void)?
     private var hoverTracking: NSTrackingArea?
@@ -112,6 +114,10 @@ final class UlnaTextView: NSTextView {
         if isOverFloatingControl(event) {
             intelligence?.hideHover()
             return NSCursor.arrow.set()
+        }
+        if onPointerMove?(convert(event.locationInWindow, from: nil)) == true {
+            intelligence?.hideHover()
+            return NSCursor.pointingHand.set()
         }
         super.mouseMoved(with: event)
         intelligence?.mouseMoved(

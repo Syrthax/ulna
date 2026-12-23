@@ -119,7 +119,9 @@ extension EditorController {
             try? await Task.sleep(for: .milliseconds(60))
             guard let self else { return }
             if scrollY > 0 {
-                self.scrollView.contentView.scroll(to: NSPoint(x: 0, y: scrollY))
+                // The leftmost position is not 0: the line-number ruler floats over the clip view's left inset.
+                let clip = self.scrollView.contentView
+                clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: scrollY))
                 self.scrollView.reflectScrolledClipView(self.scrollView.contentView)
             } else {
                 self.textView.scrollRangeToVisible(range)
