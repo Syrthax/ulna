@@ -17,6 +17,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     var onTextChange: (() -> Void)?
     var onSelectionChange: ((TextPosition) -> Void)?
     var onSelectionSpanChange: ((TextSpan) -> Void)?
+    var onFirstVisibleLineChange: ((Int) -> Void)?
 
     private(set) lazy var completion = CompletionController(editor: self)
     /// Hover information and signature help.
@@ -192,6 +193,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
                 self?.ruler.needsDisplay = true
                 self?.highlighter?.highlightVisible()
                 self?.intelligence.scrolled()
+                self?.reportFirstVisibleLine()
             }
         }
     }
@@ -341,6 +343,14 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             editsAnnounced = true
         }
         return true
+    }
+
+    func reportFirstVisibleLine() {
+        guard let onFirstVisibleLineChange else { return }
+        let origin = textView.textContainerOrigin
+        let top = textView.visibleRect.minY
+        let offset = textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 1, y: max(top, origin.y) + 1))
+        onFirstVisibleLineChange(lineIndex.line(containing: min(offset, (textView.string as NSString).length)))
     }
 
     /// Tells the workspace when an edit moves lines, so breakpoints stay on their code.

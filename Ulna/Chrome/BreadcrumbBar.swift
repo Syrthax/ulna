@@ -6,10 +6,9 @@ import UlnaLSP
 struct BreadcrumbBar: View {
     let workspace: WorkspaceModel
     let document: EditorDocument
-    @State private var symbols: [SymbolItem] = []
 
     var body: some View {
-        let path = SymbolParser.path(in: symbols, at: document.cursor)
+        let path = SymbolParser.path(in: document.symbols, at: document.cursor)
         ScrollView(.horizontal) {
             HStack(spacing: 3) {
                 ForEach(Array(folders.enumerated()), id: \.offset) { _, folder in
@@ -48,14 +47,6 @@ struct BreadcrumbBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Breadcrumbs")
         .accessibilityIdentifier("breadcrumbs")
-        // Symbols are refreshed after typing pauses; the language server may need a moment after opening.
-        .task(id: "\(document.id)-\(document.version)") {
-            try? await Task.sleep(for: .milliseconds(symbols.isEmpty ? 150 : 700))
-            guard !Task.isCancelled, let service = workspace.language else { return }
-            let fresh = await service.documentSymbols(document)
-            guard !Task.isCancelled else { return }
-            symbols = fresh
-        }
     }
 
     private var chevron: some View {
@@ -69,7 +60,7 @@ struct BreadcrumbBar: View {
     }
 
     private func siblings(of symbol: SymbolItem) -> [SymbolItem] {
-        symbols.filter { $0.depth == symbol.depth && $0.container == symbol.container }.prefix(300).map { $0 }
+        document.symbols.filter { $0.depth == symbol.depth && $0.container == symbol.container }.prefix(300).map { $0 }
     }
 
     private func jump(to symbol: SymbolItem) {

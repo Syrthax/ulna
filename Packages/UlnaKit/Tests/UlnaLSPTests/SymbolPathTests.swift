@@ -37,6 +37,15 @@ struct SymbolPathTests {
         #expect(SymbolParser.path(in: hierarchical, at: TextPosition(line: 25, character: 0)).map(\.name) == ["main"])
     }
 
+    @Test func stickyRowsAreOpenSymbolsAboveTheTop() {
+        #expect(SymbolParser.sticky(in: hierarchical, topLine: 4).map(\.name) == ["Shape", "area"])
+        // A symbol starting on the top line itself isn't sticky yet.
+        #expect(SymbolParser.sticky(in: hierarchical, topLine: 2).map(\.name) == ["Shape"])
+        #expect(SymbolParser.sticky(in: hierarchical, topLine: 0).isEmpty)
+        // Single-line symbols (the variable) never stick.
+        #expect(SymbolParser.sticky(in: hierarchical, topLine: 4, limit: 1).map(\.name) == ["area"])
+    }
+
     @Test func flatSymbolInformationNestsByRange() {
         let json: JSONValue = [
             ["name": "Box", "kind": 5, "location": ["uri": "file:///p/a.swift", "range": span(0, 0, 10, 1)]],

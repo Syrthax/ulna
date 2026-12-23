@@ -18,6 +18,7 @@ enum Preferences {
         static let breadcrumbs = "editor.breadcrumbs"
         static let inlineBlame = "editor.inlineBlame"
         static let inlayHints = "editor.inlayHints"
+        static let stickyScroll = "editor.stickyScroll"
         static let formatOnSave = "editor.formatOnSave"
         static let wordWrap = "editor.wordWrap"
         static let hoverInfo = "editor.hoverInfo"
@@ -58,6 +59,7 @@ enum Preferences {
         Key.breadcrumbs: true,
         Key.inlineBlame: true,
         Key.inlayHints: true,
+        Key.stickyScroll: true,
         Key.formatOnSave: false,
         Key.wordWrap: true,
         Key.hoverInfo: true,

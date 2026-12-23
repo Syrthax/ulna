@@ -140,6 +140,7 @@ private struct EditorSettings: View {
     @AppStorage(Key.breadcrumbs) private var breadcrumbs = true
     @AppStorage(Key.inlineBlame) private var inlineBlame = true
     @AppStorage(Key.inlayHints) private var inlayHints = true
+    @AppStorage(Key.stickyScroll) private var stickyScroll = true
     @State private var families: [String] = []
 
     var body: some View {
@@ -177,6 +178,7 @@ private struct EditorSettings: View {
                 Toggle("Show breadcrumbs above the editor", isOn: $breadcrumbs)
                 Toggle("Show who last changed the current line (git blame)", isOn: $inlineBlame)
                 Toggle("Show inlay hints (parameter names, inferred types)", isOn: $inlayHints)
+                Toggle("Sticky scroll: keep the enclosing class and function at the top", isOn: $stickyScroll)
                 Toggle("Wrap long lines", isOn: $wordWrap)
                     .help("When off, long lines scroll sideways. Toggle with ⌥Z.")
             }

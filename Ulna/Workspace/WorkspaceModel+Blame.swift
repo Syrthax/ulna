@@ -52,3 +52,23 @@ extension WorkspaceModel {
         }
     }
 }
+
+/// The active file's outline, for breadcrumbs and sticky scroll.
+extension WorkspaceModel {
+    func updateSymbols() {
+        symbolsTask?.cancel()
+        guard let document = activeDocument, document.language != .plaintext else { return }
+        let first = document.symbols.isEmpty
+        symbolsTask = Task { [weak self, weak document] in
+            // Quick the first time (the server may still be starting: try again shortly), then after typing pauses.
+            for attempt in 0..<(first ? 4 : 1) {
+                try? await Task.sleep(for: .milliseconds(first ? 200 + attempt * 600 : 700))
+                guard !Task.isCancelled, let self, let document, let service = self.language else { return }
+                let symbols = await service.documentSymbols(document)
+                guard !Task.isCancelled else { return }
+                if symbols != document.symbols { document.symbols = symbols }
+                if !symbols.isEmpty { return }
+            }
+        }
+    }
+}

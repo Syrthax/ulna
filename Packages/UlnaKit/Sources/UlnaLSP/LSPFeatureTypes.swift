@@ -276,6 +276,18 @@ public enum SymbolParser {
         }
     }
 
+    /// Sticky scroll: the multi-line symbols that started above `topLine` and are still open there, outermost first,
+    /// at most `limit` (the innermost ones are kept). One row per start line.
+    public static func sticky(in symbols: [SymbolItem], topLine: Int, limit: Int = 3) -> [SymbolItem] {
+        var rows: [SymbolItem] = []
+        for symbol in path(in: symbols, at: TextPosition(line: topLine, character: 0)) {
+            guard let range = symbol.range, range.start.line < topLine, range.end.line > range.start.line else { continue }
+            if let last = rows.last, last.range?.start.line == range.start.line { rows.removeLast() }
+            rows.append(symbol)
+        }
+        return Array(rows.suffix(limit))
+    }
+
     /// `SymbolInformation[] | WorkspaceSymbol[]`.
     public static func workspaceSymbols(from json: JSONValue) -> [SymbolItem] {
         (json.array ?? []).enumerated().compactMap { index, entry in

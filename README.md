@@ -20,7 +20,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Debugger**: breakpoints in the gutter, step over / into / out, call stack, variables and a debug console for C, C++, Objective-C, Swift and Rust (LLDB) and Python (debugpy, installed on first use).
 - **Run & Debug** sidebar: debug, run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
 - **Local history**: every save is kept outside the project; *Local History…* on a tab shows past versions and restores one as a reviewable change.
-- **Split editor** (⌘\ or *Open to the Side*), **breadcrumbs** with the symbols around the caret, and **inline git blame** for the current line.
+- **Split editor** (⌘\ or *Open to the Side*), **breadcrumbs** with the symbols around the caret, **sticky scroll**, and **inline git blame** for the current line.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements

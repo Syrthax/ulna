@@ -268,6 +268,7 @@ private struct GutterAndSessionObservers: ViewModifier {
                 workspace.refreshGutters(fetchBase: false)
                 workspace.updateBlame()
                 workspace.updateInlayHints()
+                workspace.updateSymbols()
                 workspace.scheduleSessionSave()
             }
             .onChange(of: workspace.git.revision) { _, _ in
@@ -278,6 +279,7 @@ private struct GutterAndSessionObservers: ViewModifier {
             .onChange(of: workspace.activeDocument?.version) { _, _ in
                 workspace.updateBlame()
                 workspace.updateInlayHints()
+                workspace.updateSymbols()
             }
             .onChange(of: workspace.git.availability) { _, _ in workspace.refreshGutters() }
             .onChange(of: workspace.sidebarMode) { _, _ in workspace.scheduleSessionSave() }
@@ -361,6 +363,7 @@ private struct EditorPane: View {
     let showBreadcrumbs: Bool
     let bottomInset: CGFloat
     let isActive: Bool
+    @AppStorage(Preferences.Key.stickyScroll) private var stickyScroll = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -374,6 +377,9 @@ private struct EditorPane: View {
                     document: document, bottomInset: bottomInset,
                     diagnostics: workspace.diagnostics(for: document), takesFocus: isActive
                 )
+                .overlay(alignment: .top) {
+                    if stickyScroll { StickyScrollHeader(document: document) }
+                }
             }
         }
         .overlay(alignment: .top) {

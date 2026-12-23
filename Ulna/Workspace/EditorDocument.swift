@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import UlnaCore
+import UlnaLSP
 
 /// One open file. The editor (text view) is created lazily the first time the tab is shown.
 @MainActor
@@ -18,6 +19,10 @@ final class EditorDocument: Identifiable {
     private(set) var encoding: String.Encoding
     /// Bumped on every edit; LSP and the extension host use it as the document version.
     private(set) var version = 1
+    /// The language server's outline of the file (breadcrumbs, sticky scroll). Refreshed after typing pauses.
+    var symbols: [SymbolItem] = []
+    /// The topmost line in view (zero-based), for sticky scroll.
+    var firstVisibleLine = 0
 
     /// Called after the text changes (typing or reload). The workspace forwards it to language servers.
     @ObservationIgnored var onEdit: ((EditorDocument) -> Void)?
@@ -50,6 +55,9 @@ final class EditorDocument: Identifiable {
         controller.onTextChange = { [weak self] in self?.didEdit() }
         controller.onSelectionChange = { [weak self] position in self?.cursor = position }
         controller.onSelectionSpanChange = { [weak self] span in self?.selectionSpan = span }
+        controller.onFirstVisibleLineChange = { [weak self] line in
+            if self?.firstVisibleLine != line { self?.firstVisibleLine = line }
+        }
         controller.completion.languageService = { [weak self] in self?.languageProvider?() }
         editorStorage = controller
         if let view = pendingView {
