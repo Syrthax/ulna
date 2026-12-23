@@ -88,12 +88,14 @@ final class RecentItems {
         UserDefaults.standard.set(Array(paths.prefix(Self.limit)), forKey: Self.key)
         files = Self.load()
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        SpotlightIndex.add(file: url)
     }
 
     /// `RecentFolders.add` has already recorded it.
     func add(folder url: URL) {
         folders = RecentFolders.all
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        SpotlightIndex.add(folder: url)
     }
 
     func clear() {
@@ -102,5 +104,6 @@ final class RecentItems {
         files = []
         folders = []
         NSDocumentController.shared.clearRecentDocuments(nil)
+        SpotlightIndex.clear()
     }
 }

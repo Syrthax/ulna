@@ -11,6 +11,8 @@ struct UlnaCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // Kept for opens that come from outside any view (Spotlight results, Handoff).
+        let _ = { StartupLauncher.opener = openWindow }()
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { UpdaterModel.shared.checkForUpdates() }
                 .disabled(!UpdaterModel.shared.canCheck)

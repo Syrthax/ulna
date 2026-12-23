@@ -13,6 +13,9 @@ enum StartupLauncher {
     }
 
     private(set) static var pending: [Request] = []
+    /// SwiftUI's window opener, kept by the first window that appears, for opens that come from outside a view
+    /// (Spotlight, Handoff).
+    static var opener: OpenWindowAction?
 
     static func open(_ request: Request, openWindow: OpenWindowAction) {
         if let empty = WorkspaceRegistry.shared.all.first(where: { $0.rootURL == nil }) {
@@ -118,6 +121,7 @@ struct StartupView: View {
             }
         }
         .task {
+            StartupLauncher.opener = openWindow
             // Scripts and UI tests: `-UlnaOpenFolder /path [-UlnaOpenFile /path]` goes straight to a workspace.
             if let forced = UserDefaults.standard.string(forKey: "UlnaOpenFolder"),
                !WorkspaceRegistry.shared.all.contains(where: { $0.rootURL != nil }) {

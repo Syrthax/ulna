@@ -24,6 +24,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Minimap** at the right edge: the whole file in its syntax colours, with problems and find matches marked; click or drag to scroll.
 - **Tasks**: *Run Task…* and ⇧⌘B for `.vscode/tasks.json`, package.json scripts, Makefile targets, Cargo, SwiftPM and Go.
 - **Testing sidebar**: SwiftPM, pytest, Go, Cargo, Jest and Vitest tests listed and run one, a group or all at a time, with pass/fail per test.
+- **Spotlight**: recent projects and files are searchable in Spotlight and open in Ulna.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
 ## Requirements

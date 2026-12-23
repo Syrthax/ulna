@@ -92,10 +92,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         continue userActivity: NSUserActivity,
         restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
     ) -> Bool {
+        if let target = SpotlightIndex.target(of: userActivity) {
+            switch target {
+            case .folder(let url): open(folder: url, file: nil)
+            case .file(let url):
+                if IDEBridge.shared.openFile(url) == nil {
+                    // No window has its project: open the project around it (git root, else its folder).
+                    open(folder: Self.projectRoot(for: url), file: url)
+                }
+            }
+            return true
+        }
         guard userActivity.activityType == EditorContextActivity.activityType,
               let path = userActivity.userInfo?["filePath"] as? String else {
             return false
         }
-        return IDEBridge.shared.openFile(URL(fileURLWithPath: path)) != nil
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        let workspace = IDEBridge.shared.openFile(url) ?? {
+            open(folder: Self.projectRoot(for: url), file: url)
+            return nil
+        }()
+        // Handoff and Siri suggestions carry the caret: put it back.
+        if let workspace, let line = userActivity.userInfo?["selectionStartLine"] as? Int {
+            let character = userActivity.userInfo?["selectionStartCharacter"] as? Int ?? 0
+            workspace.reveal(url, at: .init(line: line, character: character))
+        }
+        return true
+    }
+
+    private func open(folder: URL, file: URL?) {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        if let existing = WorkspaceRegistry.shared.all.first(where: { $0.rootURL?.standardizedFileURL == folder.standardizedFileURL }) {
+            // Opening a file in it brings its window forward (the active document's window becomes key).
+            if let file { existing.open(file) }
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        guard let opener = StartupLauncher.opener else { return }
+        StartupLauncher.open(.init(folder: folder, file: file), openWindow: opener)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The nearest enclosing folder with a `.git`, else the file's own folder.
+    private static func projectRoot(for file: URL) -> URL {
+        var folder = file.deletingLastPathComponent()
+        while folder.path != "/" {
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) { return folder }
+            folder = folder.deletingLastPathComponent()
+        }
+        return file.deletingLastPathComponent()
     }
 }
