@@ -24,6 +24,7 @@ enum Preferences {
         static let inlayHints = "editor.inlayHints"
         static let codeLens = "editor.codeLens"
         static let stickyScroll = "editor.stickyScroll"
+        static let minimap = "editor.minimap"
         static let formatOnSave = "editor.formatOnSave"
         static let wordWrap = "editor.wordWrap"
         static let hoverInfo = "editor.hoverInfo"
@@ -60,6 +61,7 @@ enum Preferences {
         Key.autoClosePairs: true,
         Key.suggestOnType: true,
         Key.autoInstallServers: true,
+        Key.minimap: true,
         Key.lineNumbers: true,
         Key.breadcrumbs: true,
         Key.inlineBlame: true,
@@ -85,6 +87,7 @@ enum Preferences {
 
     static func register() { store.register(defaults: defaults) }
 
+    static var minimap: Bool { store.bool(forKey: Key.minimap) }
     static var colorTheme: String { store.string(forKey: Key.colorTheme) ?? "" }
     static var iconTheme: String { store.string(forKey: Key.iconTheme) ?? "" }
     static var appearance: Appearance { Appearance(rawValue: store.string(forKey: Key.appearance) ?? "") ?? .system }
@@ -168,6 +171,7 @@ final class PreferencesObserver {
         var tabSize = Preferences.tabSize
         var insertSpaces = Preferences.insertSpaces
         var lineNumbers = Preferences.lineNumbers
+        var minimap = Preferences.minimap
         var terminalFontSize = Preferences.terminalFontSize
         var optionAsMeta = Preferences.optionAsMeta
     }

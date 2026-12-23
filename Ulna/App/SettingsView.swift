@@ -173,6 +173,7 @@ private struct EditorSettings: View {
     @AppStorage(Key.clickToOpenCall) private var clickToOpenCall = true
     @AppStorage(Key.suggestOnType) private var suggestOnType = true
     @AppStorage(Key.autoInstallServers) private var autoInstallServers = true
+    @AppStorage(Key.minimap) private var minimap = true
     @AppStorage(Key.lineNumbers) private var lineNumbers = true
     @AppStorage(Key.breadcrumbs) private var breadcrumbs = true
     @AppStorage(Key.inlineBlame) private var inlineBlame = true
@@ -217,6 +218,7 @@ private struct EditorSettings: View {
                 Toggle("Show who last changed the current line (git blame)", isOn: $inlineBlame)
                 Toggle("Show inlay hints (parameter names, inferred types)", isOn: $inlayHints)
                 Toggle("Sticky scroll: keep the enclosing class and function at the top", isOn: $stickyScroll)
+                Toggle("Minimap: a small picture of the whole file at the right edge", isOn: $minimap)
                 Toggle("Show code lenses from extensions (Run test, references)", isOn: $codeLens)
                 Toggle("Wrap long lines", isOn: $wordWrap)
                     .help("When off, long lines scroll sideways. Toggle with ⌥Z.")

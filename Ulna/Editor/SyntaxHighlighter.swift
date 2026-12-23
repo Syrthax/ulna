@@ -138,6 +138,21 @@ final class SyntaxHighlighter {
         for subview in view.subviews { markNeedsDisplay(subview, depth: depth + 1) }
     }
 
+    /// Tokens for the minimap's lines, lexing forward from the last known state within the usual time budget.
+    /// nil when there is no grammar or the lines aren't reached yet (drawn plain, coloured on a later pass).
+    func tokens(forLines lines: ClosedRange<Int>, text: NSString, index: LineIndex) -> [Int: [SyntaxToken]]? {
+        guard isEnabled else { return nil }
+        guard cache.ensure(through: lines.upperBound, lineCount: index.lineCount, budget: sliceBudget * 4, text: {
+            self.characters(of: $0, text: text, index: index)
+        }) else { return nil }
+        var result: [Int: [SyntaxToken]] = [:]
+        for line in lines {
+            var state = cache.state(at: line)
+            result[line] = tokenizer.tokenize(characters(of: line, text: text, index: index), state: &state)
+        }
+        return result
+    }
+
     /// Whether `offset` is inside a comment or string, from the real lexer (multi-line comments included).
     /// nil when unknown (no grammar, or the line's state isn't computed yet).
     func isInCommentOrString(at offset: Int) -> Bool? {

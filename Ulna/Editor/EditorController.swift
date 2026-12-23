@@ -30,6 +30,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     /// Edits announced by `shouldChangeTextIn` and not yet applied to `cachedIndex`.
     private var pendingEdits: [(range: NSRange, text: [UInt16])] = []
     let overlay = DiagnosticOverlayView(frame: .zero)
+    let minimap = MinimapView(frame: .zero)
     /// Text hidden by code folding: whole lines, sorted. Adjusted as the text changes; a fold the user edits into opens.
     private(set) var foldedRanges: [NSRange] = []
     /// Where the text differs from the committed version, for the gutter. Set by the workspace.
@@ -202,6 +203,8 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             MainActor.assumeIsolated { self?.applyColors() }
         }
 
+        minimap.controller = self
+
         textView.delegate = self
         textView.textContentStorage?.delegate = self
         applyWrapping()
@@ -215,6 +218,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
                 self?.highlighter?.highlightVisible()
                 self?.intelligence.scrolled()
                 self?.reportFirstVisibleLine()
+                self?.refreshMinimap()
             }
         }
     }
@@ -225,6 +229,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         textView.tabWidth = Preferences.tabSize
         textView.insertSpaces = Preferences.insertSpaces
         scrollView.rulersVisible = Preferences.lineNumbers
+        if let container = scrollView.superview as? EditorContainerView { container.refreshMinimap(for: self) }
         let font = Preferences.editorFont()
         guard font != theme.font else { return }
         theme.font = font
@@ -263,6 +268,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         textView.needsDisplay = true
         ruler.needsDisplay = true
         overlay.needsDisplay = true
+        minimap.needsDisplay = true
     }
 
     // MARK: - Text access
@@ -325,6 +331,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     func applyDiagnostics(_ diagnostics: [Diagnostic]) {
         guard diagnostics != overlay.diagnostics else { return }
         overlay.diagnostics = diagnostics
+        refreshMinimap()
     }
 
     /// Converts a (clamped) `NSRange` into a TextKit 2 range.
@@ -426,6 +433,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         ruler.needsDisplay = true
         overlay.needsDisplay = true
+        refreshMinimap()
         refreshConflicts()
         if reviewBase != nil { refreshReview() }
         intelligence.hideHover()

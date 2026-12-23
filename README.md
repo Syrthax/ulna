@@ -21,6 +21,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Run & Debug** sidebar: debug, run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
 - **Local history**: every save is kept outside the project; *Local History…* on a tab shows past versions and restores one as a reviewable change.
 - **Split editor** (⌘\ or *Open to the Side*), **breadcrumbs** with the symbols around the caret, **sticky scroll**, and **inline git blame** for the current line.
+- **Minimap** at the right edge: the whole file in its syntax colours, with problems and find matches marked; click or drag to scroll.
 - **Tasks**: *Run Task…* and ⇧⌘B for `.vscode/tasks.json`, package.json scripts, Makefile targets, Cargo, SwiftPM and Go.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
