@@ -21,7 +21,7 @@ enum SidebarMode: String, CaseIterable, Identifiable {
 
 /// Switches the sidebar between its modes: one Liquid Glass bar with a glass thumb that slides to the chosen
 /// mode, like the tab bars on iPhone. Click a mode, or press anywhere on the bar and slide: the thumb follows the
-/// pointer, ticks (trackpad haptics) as it crosses each mode, and settles on release.
+/// pointer, ticks (trackpad haptics) as it crosses each mode, and settles on release. Fills the sidebar's width.
 struct SidebarModeBar: View {
     @Bindable var workspace: WorkspaceModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,6 +29,8 @@ struct SidebarModeBar: View {
     @State private var dragX: CGFloat?
     /// The mode under the thumb while sliding (for the haptic tick and the icon highlight).
     @State private var hovered: SidebarMode?
+    /// The bar's inner width: it fills the sidebar, so the segments grow and shrink with it.
+    @State private var trackWidth: CGFloat = 228
 
     private struct Item {
         let mode: SidebarMode
@@ -45,26 +47,22 @@ struct SidebarModeBar: View {
         Item(mode: .debug, help: "Run & Debug (⇧⌘D)", id: "sidebar.mode.debug"),
     ]
 
-    private static let segment: CGFloat = 38
     private static let height: CGFloat = 32
     private static let inset: CGFloat = 3
 
     private var selectedIndex: Int? { Self.items.firstIndex { $0.mode == workspace.sidebarMode } }
+    private var segment: CGFloat { max(trackWidth / CGFloat(Self.items.count), 24) }
     private var springy: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78) }
 
     var body: some View {
-        HStack {
-            bar
-            Spacer(minLength: 0)
-        }
+        bar
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
         .padding(.top, 4)
     }
 
     private var bar: some View {
-        let width = Self.segment * CGFloat(Self.items.count)
-        return ZStack(alignment: .leading) {
+        ZStack(alignment: .leading) {
             thumb
             HStack(spacing: 0) {
                 ForEach(Self.items, id: \.mode) { item in
@@ -72,8 +70,10 @@ struct SidebarModeBar: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { trackWidth = $0 }
         .padding(Self.inset)
-        .frame(width: width + Self.inset * 2, height: Self.height + Self.inset * 2)
+        .frame(height: Self.height + Self.inset * 2)
         .ulnaGlassEffect(.regular, in: .capsule)
         .contentShape(.capsule)
         .gesture(slide)
@@ -81,16 +81,17 @@ struct SidebarModeBar: View {
         .accessibilityLabel("Sidebar")
     }
 
-    /// The selection: a lighter, tinted glass pill. Grows slightly while held, like a lifted iOS tab thumb.
+    /// The selection: a lighter, neutral glass pill under an accent-coloured icon (as in iOS tab bars; an accent
+    /// pill under an accent icon hid the icon). Grows slightly while held, like a lifted thumb.
     @ViewBuilder private var thumb: some View {
-        if let centre = dragX ?? selectedIndex.map({ (CGFloat($0) + 0.5) * Self.segment }) {
+        if let centre = dragX ?? selectedIndex.map({ (CGFloat($0) + 0.5) * segment }) {
             let lifted = dragX != nil
             Capsule()
-                .fill(Color.accentColor.opacity(lifted ? 0.16 : 0.22))
-                .ulnaGlassEffect(.regular.tint(Color.accentColor.opacity(0.18)).interactive(), in: .capsule)
-                .frame(width: Self.segment, height: Self.height)
-                .scaleEffect(lifted ? 1.12 : 1)
-                .offset(x: centre - Self.segment / 2)
+                .fill(Color.primary.opacity(lifted ? 0.08 : 0.12))
+                .ulnaGlassEffect(.regular.interactive(), in: .capsule)
+                .frame(width: segment, height: Self.height)
+                .scaleEffect(lifted ? 1.08 : 1)
+                .offset(x: centre - segment / 2)
                 .allowsHitTesting(false)
         }
     }
@@ -109,7 +110,7 @@ struct SidebarModeBar: View {
         }
         .foregroundStyle(lit ? Color.accentColor : Color.secondary)
         .scaleEffect(lit && dragX != nil ? 1.12 : 1)
-        .frame(width: Self.segment, height: Self.height)
+        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
         .overlay(alignment: .topTrailing) { if item.mode == .git { badge } }
         .contentShape(.rect)
         .help(item.help)
@@ -134,7 +135,7 @@ struct SidebarModeBar: View {
     }
 
     private func mode(at x: CGFloat) -> SidebarMode {
-        let index = Int((x - Self.inset) / Self.segment)
+        let index = Int((x - Self.inset) / segment)
         return Self.items[min(max(index, 0), Self.items.count - 1)].mode
     }
 
@@ -144,13 +145,15 @@ struct SidebarModeBar: View {
             .onChanged { value in
                 let under = mode(at: value.location.x)
                 if abs(value.translation.width) > 3 || dragX != nil {
-                    let half = Self.segment / 2
-                    let limit = Self.segment * CGFloat(Self.items.count) - half
+                    let half = segment / 2
+                    let limit = segment * CGFloat(Self.items.count) - half
                     let centre = min(max(value.location.x - Self.inset, half), limit)
                     if dragX == nil { withAnimation(springy) { dragX = centre } } else { dragX = centre }
                 }
                 if under != hovered {
-                    if hovered != nil { Haptics.align() }   // Crossed into the next mode.
+                    // Crossed into the next mode while sliding. Never on a plain click: the trackpad's own click is
+                    // the feedback there, and a second tap on top of it felt doubled.
+                    if hovered != nil, dragX != nil { Haptics.align() }
                     hovered = under
                 }
             }
@@ -166,7 +169,6 @@ struct SidebarModeBar: View {
 
     private func select(_ mode: SidebarMode) {
         guard workspace.sidebarMode != mode else { return }
-        Haptics.confirm()
         withAnimation(springy) { workspace.sidebarMode = mode }
     }
 }

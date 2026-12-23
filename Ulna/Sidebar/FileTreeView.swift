@@ -172,14 +172,20 @@ private struct FileNodeView: View {
 
     private var isSelected: Bool { workspace.treeSelection?.standardizedFileURL == entry.url.standardizedFileURL }
 
-    /// Hover and drop-target tint drawn on the whole row, so it matches the selection pill exactly.
+    /// Hover and drop-target tint. A row background spans the row edge to edge, but the system's selection pill is
+    /// inset from the sidebar's sides: inset the same, so hover and selection line up.
     @ViewBuilder private var rowBackground: some View {
         if isDropTarget {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.25))
+                .padding(.horizontal, Self.selectionInset)
         } else if isHovering, !isSelected {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07))
+                .padding(.horizontal, Self.selectionInset)
         }
     }
+
+    /// How far macOS 26 insets a sidebar list's selection pill from each side.
+    private static let selectionInset: CGFloat = 10
 
     @State private var lastNameTap = Date.distantPast
 

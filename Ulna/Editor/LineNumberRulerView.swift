@@ -28,15 +28,41 @@ final class LineNumberRulerView: NSRulerView {
 
     /// The pointer is over the gutter: show fold chevrons for every foldable line, not just folded ones.
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    /// The line under the pointer, for VS Code's faint "click to add a breakpoint" dot.
+    private var hoveredLine: Int? { didSet { if hoveredLine != oldValue { needsDisplay = true } } }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        hoveredLine = nil
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        // Over a fold chevron the click folds, so no breakpoint dot there.
+        guard controller?.onGutterClick != nil, let line = line(at: point),
+              point.x < ruleThickness - 24 || controller?.foldState(ofLine: line) == EditorController.FoldState.none else {
+            hoveredLine = nil
+            return
+        }
+        hoveredLine = line
+    }
+
+    /// The logical line at a point in the gutter; nil below the last line.
+    private func line(at point: NSPoint) -> Int? {
+        guard let controller, let textView = clientView as? NSTextView else { return nil }
+        let inText = textView.convert(point, from: self)
+        guard inText.y <= textView.bounds.height else { return nil }
+        let length = (textView.string as NSString).length
+        let offset = min(textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: inText.y)), length)
+        return controller.lineIndex.line(containing: offset)
+    }
 
     /// A click on a chevron folds or unfolds that line; a click on the number toggles a breakpoint.
     override func mouseDown(with event: NSEvent) {
@@ -108,27 +134,25 @@ final class LineNumberRulerView: NSRulerView {
         }
     }
 
-    /// A red tag behind the number, like Xcode: solid when bound, hollow when the debugger couldn't place it.
-    private func drawBreakpoint(y: CGFloat, height: CGFloat, verified: Bool) {
-        let rect = NSRect(x: 7, y: y + 1, width: ruleThickness - 13, height: max(height - 2, 10))
-        let path = NSBezierPath()
-        let tip: CGFloat = 5
-        path.move(to: NSPoint(x: rect.minX + 3, y: rect.minY))
-        path.line(to: NSPoint(x: rect.maxX - tip, y: rect.minY))
-        path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
-        path.line(to: NSPoint(x: rect.maxX - tip, y: rect.maxY))
-        path.line(to: NSPoint(x: rect.minX + 3, y: rect.maxY))
-        path.appendArc(from: NSPoint(x: rect.minX, y: rect.maxY), to: NSPoint(x: rect.minX, y: rect.minY), radius: 3)
-        path.appendArc(from: NSPoint(x: rect.minX, y: rect.minY), to: NSPoint(x: rect.minX + 3, y: rect.minY), radius: 3)
-        path.close()
-        let red = NSColor.systemRed
-        if verified {
-            red.withAlphaComponent(0.85).setFill()
+    /// A red dot left of the number, like VS Code: solid when bound, hollow grey when the debugger couldn't place
+    /// it, faint under the pointer to show a click would add one.
+    private enum Dot { case bound, unbound, hint }
+
+    private func drawBreakpoint(y: CGFloat, height: CGFloat, _ kind: Dot) {
+        let diameter = min(max(height * 0.55, 7), 10)
+        let rect = NSRect(x: 9 - diameter / 2, y: y + (height - diameter) / 2, width: diameter, height: diameter)
+        let path = NSBezierPath(ovalIn: rect)
+        switch kind {
+        case .bound:
+            NSColor.systemRed.setFill()
             path.fill()
-        } else {
-            red.withAlphaComponent(0.7).setStroke()
+        case .unbound:
+            NSColor.secondaryLabelColor.setStroke()
             path.lineWidth = 1.2
-            path.stroke()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 0.6, dy: 0.6)).stroke()
+        case .hint:
+            NSColor.systemRed.withAlphaComponent(0.38).setFill()
+            path.fill()
         }
     }
 
@@ -190,14 +214,14 @@ final class LineNumberRulerView: NSRulerView {
 
                 let hasBreakpoint = controller.breakpointLines.contains(line)
                 if hasBreakpoint {
-                    drawBreakpoint(y: y, height: bounds.height, verified: !controller.unverifiedBreakpoints.contains(line))
+                    drawBreakpoint(y: y, height: bounds.height, controller.unverifiedBreakpoints.contains(line) ? .unbound : .bound)
+                } else if line == hoveredLine {
+                    drawBreakpoint(y: y, height: bounds.height, .hint)
                 }
                 if controller.executionLine == line { drawExecutionArrow(y: y, height: bounds.height) }
                 let label = "\(line + 1)" as NSString
                 var attributes = line == caretLine ? active : normal
-                if hasBreakpoint && !controller.unverifiedBreakpoints.contains(line) || controller.executionLine == line {
-                    attributes[.foregroundColor] = NSColor.white
-                }
+                if controller.executionLine == line { attributes[.foregroundColor] = NSColor.white }
                 let size = label.size(withAttributes: attributes)
                 let baselineOffset = (bounds.height - size.height) / 2
                 label.draw(
