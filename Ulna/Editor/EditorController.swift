@@ -59,6 +59,9 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             overlay.needsDisplay = true
         }
     }
+    /// Hovers and completions from extensions (Tailwind, spell checkers…), merged with the language server's.
+    var extensionHover: ((TextPosition) async -> String?)?
+    var extensionCompletions: ((TextPosition) async -> [CompletionItem])?
     /// A click in the gutter's number area (zero-based line): toggles a breakpoint.
     var onGutterClick: ((Int) -> Void)?
     /// An edit added or removed lines: (edit line, removed line breaks, added line breaks, edit starts at column 0).

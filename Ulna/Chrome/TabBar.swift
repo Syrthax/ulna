@@ -68,6 +68,10 @@ private struct TabItem: View {
             Button("Close") { workspace.requestClose(document) }
             Button("Close Others") { workspace.closeOthers(than: document) }
             Divider()
+            Button("Local History…") {
+                workspace.activate(document)
+                workspace.showLocalHistory()
+            }
             Button("Open to the Side") { workspace.openToSide(document) }
                 .disabled(document.id == workspace.activeDocumentID && workspace.documents.count < 2)
             Divider()

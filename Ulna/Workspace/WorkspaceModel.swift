@@ -26,6 +26,8 @@ final class WorkspaceModel {
     var treeSelection: URL?
     /// An inline name field open in the explorer (new file, new folder or rename).
     var treeEdit: TreeEdit?
+    /// A file shown in Quick Look (Space in the explorer).
+    var quickLookURL: URL?
     /// Waiting for "Move to Trash?" confirmation.
     var pendingTrash: URL?
     let terminals = TerminalPanelModel()
@@ -314,8 +316,12 @@ final class WorkspaceModel {
 
     @discardableResult
     func save(_ document: EditorDocument) -> Bool {
+        // What was on disk before this save, for local history (small files only; read before it is replaced).
+        let size = (try? document.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let previous = size <= LocalHistory.maxFileSize ? try? String(contentsOf: document.url, encoding: .utf8) : nil
         do {
             try document.save()
+            recordHistory(previous: previous, saved: document.text, for: document.url)
             language?.didSave(document)
             language?.filesChanged([document.url], type: 2)
             extensionHost.didSave(document)

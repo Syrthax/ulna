@@ -9,7 +9,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 ## Features
 
 - **Editor**: TextKit 2 `NSTextView` with line numbers, find, tabs, atomic saves, unsaved-change and external-change handling, and Markdown / SVG preview.
-- **Explorer**: lazy file tree with inline new file / folder / rename (double-click or Return), drag and drop to move files and folders (drops from Finder copy), trackpad haptics, move to Trash, and file search.
+- **Explorer**: lazy file tree with Quick Look (Space), inline new file / folder / rename (double-click or Return), drag and drop to move files and folders (drops from Finder copy), trackpad haptics, move to Trash, and file search.
 - **Language servers**: completions, hover data and diagnostics from servers found on your `PATH` (for example `clangd`, `sourcekit-lsp`, `pyright`, `gopls`, `rust-analyzer`). Servers run in separate supervised processes: if one crashes it is restarted, and the app is not affected.
 - **Suggestions**: a native popup with fuzzy matching, recency ranking, snippets, commit characters and a details pane. It falls back to words from the document when no server is available.
 - **Source Control** sidebar: branch switching, stage / unstage / discard, commit, pull / push / fetch, stashes and recent history. For GitHub remotes it also lists open pull requests and issues (needs the [GitHub CLI](https://cli.github.com), `gh`).
@@ -18,6 +18,7 @@ No Electron and no web view for the editor: the window, text engine, sidebar, ta
 - **Extension host**: installed extensions run in a Node.js process (see [Extensions](#extensions)).
 - **Debugger**: breakpoints in the gutter, step over / into / out, call stack, variables and a debug console for C, C++, Objective-C, Swift and Rust (LLDB) and Python (debugpy, installed on first use).
 - **Run & Debug** sidebar: debug, run or stop the active file, and see the extension host's state, loaded extensions and output. Run supports Python, JavaScript, TypeScript, Swift, C, C++, Go, Rust, Java and more, with a toolchain check and fix suggestions.
+- **Local history**: every save is kept outside the project; *Local History…* on a tab shows past versions and restores one as a reviewable change.
 - **Split editor** (⌘\ or *Open to the Side*), **breadcrumbs** with the symbols around the caret, and **inline git blame** for the current line.
 - **Integrated terminal** (SwiftTerm), command palette (⌘K), go to file (⌘P) and go to line (⌃G).
 
@@ -46,7 +47,7 @@ Supported today:
 - **Webviews**: editor-tab panels (`createWebviewPanel`) and sidebar views (`registerWebviewViewProvider`), with `acquireVsCodeApi`, `postMessage` both ways, `asWebviewUri` for the extension's own files, `command:` links, and `--vscode-*` theme variables. This is what chat-style extensions such as Claude Code are built on.
 - **Tree views** (`registerTreeDataProvider`, `createTreeView`), **sidebar containers** with `when` clauses and `setContext`, shown as icons in the title bar next to the document name, plus a menu listing every installed extension's commands and open panels.
 - **Terminals** (`createTerminal`, `sendText`) in the integrated terminal, **editor edits** (`TextEditor.edit`, `WorkspaceEdit`), the active editor and selection events, open/save dialogs, file search (`findFiles`) and file system watchers.
-- Commands (also in the command palette), messages with buttons, quick picks, input boxes, status bar items, output channels, diagnostics, document events, configuration, global and workspace state, formatting providers (palette: *Format Document (Extension Formatter)*), and completion and hover providers (served to the app, not yet shown in the editor).
+- Commands (also in the command palette), messages with buttons, quick picks, input boxes, status bar items, output channels, diagnostics, document events, configuration, global and workspace state, formatting providers (palette: *Format Document (Extension Formatter)*), and completion and hover providers (merged into the editor's suggestions and hovers).
 - **Compatibility layer**: ES-module extensions, bundled extensions (esbuild/webpack), and any `vscode.*` name Ulna doesn't implement becomes an inert stub that is logged once, so extensions load instead of crashing. Checked by activating Prettier, ESLint, GitLens, Vim, Tailwind CSS, Error Lens, Code Spell Checker, Live Server, Material Icon Theme and Claude Code.
 
 If the host crashes it restarts with backoff and replays the open documents. After repeated crashes it stays off and says so in the Run & Debug sidebar.
@@ -55,7 +56,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 
 ## Limitations
 
-- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations, code lenses and editor-side hovers/completions from extensions are not drawn yet.
+- Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, tasks, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing. Inline decorations and code lenses from extensions are not drawn yet.
 - Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
 - The debugger covers C, C++, Objective-C, Swift, Rust and Python; debug adapters contributed by extensions are not used yet, and programs can't read standard input while debugging.
 - Source Control has no diff view yet: clicking a changed file opens it.

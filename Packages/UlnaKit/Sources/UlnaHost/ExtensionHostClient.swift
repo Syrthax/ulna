@@ -278,6 +278,9 @@ public actor ExtensionHostClient {
         public var insertText: String
         public var isSnippet: Bool
         public var kind: Int?
+        public var documentation: String?
+        public var sortText: String?
+        public var filterText: String?
     }
 
     public func completions(uri: String, line: Int, character: Int) async -> [CompletionEntry] {
@@ -290,7 +293,9 @@ public actor ExtensionHostClient {
             guard let label = item["label"]?.string else { return nil }
             return CompletionEntry(
                 label: label, detail: item["detail"]?.string, insertText: item["insertText"]?.string ?? label,
-                isSnippet: item["isSnippet"]?.bool ?? false, kind: item["kind"]?.int
+                isSnippet: item["isSnippet"]?.bool ?? false, kind: item["kind"]?.int,
+                documentation: item["documentation"]?.string, sortText: item["sortText"]?.string,
+                filterText: item["filterText"]?.string
             )
         }
     }

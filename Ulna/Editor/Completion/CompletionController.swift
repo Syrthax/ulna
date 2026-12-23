@@ -199,6 +199,14 @@ final class CompletionController {
                 result = await server.completion(document.url, at: position, triggerCharacter: trigger)
             }
             guard !Task.isCancelled, current == self.generation else { return }
+            // Extensions' providers answer for ordinary typing and ⌃Space (their own trigger characters aren't known).
+            if trigger == nil, let extensionCompletions = self.editor.extensionCompletions {
+                let position = self.editor.lineIndex.position(at: self.editor.textView.selectedRange().location)
+                let extra = await extensionCompletions(position)
+                guard !Task.isCancelled, current == self.generation else { return }
+                let known = Set(result.items.map(\.label))
+                result.items += extra.filter { !known.contains($0.label) }
+            }
 
             // The caret may have left the word (⏎, arrows, a click) while the server was answering.
             guard self.caretStillInWord(from: start) else {

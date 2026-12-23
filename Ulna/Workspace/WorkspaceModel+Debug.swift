@@ -18,6 +18,14 @@ extension WorkspaceModel {
             guard let self, let document else { return }
             self.focusPane(document)
         }
+        editor.extensionHover = { [weak self, weak document] position in
+            guard let self, let document else { return nil }
+            return await self.extensionHost.hover(for: document, at: position)
+        }
+        editor.extensionCompletions = { [weak self, weak document] position in
+            guard let self, let document else { return [] }
+            return await self.extensionHost.completions(for: document, at: position)
+        }
         editor.onGutterClick = { [weak self, weak document] line in
             guard let self, let document else { return }
             self.debug.toggleBreakpoint(document.url, line: line)

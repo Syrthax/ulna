@@ -313,6 +313,37 @@ final class ExtensionHostModel {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
+    /// Completions from extensions' providers, as LSP items (VS Code's item kinds are one lower than LSP's).
+    /// Empty quickly when no extension registered a provider.
+    func completions(for document: EditorDocument, at position: TextPosition) async -> [CompletionItem] {
+        guard let client, state == .running else { return [] }
+        flushChange(document)
+        let target = uri(document)
+        // A busy extension never holds up the suggestion list: whatever hasn't answered in time is left out.
+        let entries: [ExtensionHostClient.CompletionEntry] = await withTaskGroup(of: [ExtensionHostClient.CompletionEntry]?.self) { group in
+            group.addTask { await client.completions(uri: target, line: position.line, character: position.character) }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(600))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? []
+        }
+        return entries.prefix(500).enumerated().compactMap { offset, entry in
+            var json: [String: JSONValue] = [
+                "label": .string(entry.label), "insertText": .string(entry.insertText),
+                "insertTextFormat": .int(entry.isSnippet ? 2 : 1),
+            ]
+            if let kind = entry.kind { json["kind"] = .int(kind + 1) }
+            if let detail = entry.detail { json["detail"] = .string(detail) }
+            if let documentation = entry.documentation { json["documentation"] = .string(documentation) }
+            if let sortText = entry.sortText { json["sortText"] = .string(sortText) }
+            if let filterText = entry.filterText { json["filterText"] = .string(filterText) }
+            return CompletionItem(json: .object(json), index: 100_000 + offset)
+        }
+    }
+
     func clearLog() { log = [] }
 
     /// Saves the log next to the app's other logs and returns the file, so it can open in the editor.

@@ -126,6 +126,9 @@ final class EditorIntelligence {
            let markdown = await service.hover(document, at: position) {
             sections.append(.markdown(markdown))
         }
+        if onWord, let extensionHover = editor.extensionHover, let markdown = await extensionHover(position), !markdown.isEmpty {
+            sections.append(.markdown(markdown))
+        }
         // Library code never opens on click; say where it comes from instead.
         if onWord, document.language != .plaintext, let service = editor.languageService,
            let package = await packageName(of: document, at: position, service: service) {

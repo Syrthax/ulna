@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UlnaCore
 
@@ -72,6 +73,13 @@ struct FileTreeView: View {
         .onDeleteCommand {
             if workspace.treeEdit == nil, let url = workspace.treeSelection { workspace.requestTrash(url) }
         }
+        .onKeyPress(.space) {
+            // Space previews the selected row with Quick Look, like Finder.
+            guard workspace.treeEdit == nil, let url = workspace.treeSelection else { return .ignored }
+            workspace.quickLookURL = url
+            return .handled
+        }
+        .quickLookPreview(Bindable(workspace).quickLookURL)
         .onKeyPress(.return) {
             // Return on a selected row renames it (VS Code on macOS).
             guard workspace.treeEdit == nil, let url = workspace.treeSelection else { return .ignored }
@@ -147,6 +155,7 @@ private struct FileNodeView: View {
                 .dropDestination(for: URL.self) { urls, _ in dropped(urls, into: entry.url.deletingLastPathComponent()) }
                 .contextMenu {
                     Button("Open") { workspace.open(entry.url) }
+                    Button("Quick Look") { workspace.quickLookURL = entry.url }
                     Divider()
                     Button("New File…") { workspace.beginCreate(isFolder: false, in: entry.url.deletingLastPathComponent()) }
                     Button("New Folder…") { workspace.beginCreate(isFolder: true, in: entry.url.deletingLastPathComponent()) }
