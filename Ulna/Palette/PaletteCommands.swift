@@ -42,6 +42,8 @@ enum PaletteCommands {
             PaletteCommand(id: "git.refresh", title: "Git: Refresh", symbol: "arrow.clockwise", shortcut: ""),
             PaletteCommand(id: "git.openGitHub", title: "GitHub: Open Repository in Browser", symbol: "globe", shortcut: ""),
             PaletteCommand(id: "app.settings", title: "Preferences: Open Settings", symbol: "gearshape", shortcut: "⌘,"),
+            PaletteCommand(id: "app.colorTheme", title: "Preferences: Color Theme…", symbol: "paintpalette", shortcut: ""),
+            PaletteCommand(id: "app.iconTheme", title: "Preferences: File Icon Theme…", symbol: "photo.on.rectangle", shortcut: ""),
             PaletteCommand(id: "problems.toggle", title: "View: Toggle Problems", symbol: "exclamationmark.triangle", shortcut: ShortcutStore.display(.toggleProblems)),
             PaletteCommand(id: "terminal.new", title: "Terminal: Create New Terminal", symbol: "terminal", shortcut: ShortcutStore.display(.newTerminal)),
             PaletteCommand(id: "terminal.toggle", title: "View: Toggle Terminal", symbol: "rectangle.bottomthird.inset.filled",
@@ -131,6 +133,8 @@ enum PaletteCommands {
         case "debug.removeBreakpoints": workspace.debug.removeAllBreakpoints()
         case "ext.restartHost": workspace.extensionHost.restart()
         case "github.open": workspace.showRepositories = true
+        case "app.colorTheme": workspace.pickTheme(.color)
+        case "app.iconTheme": workspace.pickTheme(.icon)
         case "ext.format": if let document = workspace.activeDocument { Task { await workspace.extensionHost.format(document) } }
         case "problems.toggle": workspace.showProblems.toggle()
         case "find.replace": workspace.showFind(replace: true)

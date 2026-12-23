@@ -109,7 +109,7 @@ private struct FileNodeView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    label(symbol: isExpanded ? "folder.fill" : "folder") { FolderIconView(isExpanded: isExpanded, isSelected: isSelected) }
+                    label(symbol: isExpanded ? "folder.fill" : "folder") { FolderIconView(isExpanded: isExpanded, isSelected: isSelected, name: entry.name) }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())

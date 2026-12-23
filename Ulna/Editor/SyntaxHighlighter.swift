@@ -198,7 +198,7 @@ final class SyntaxHighlighter {
 /// VS Code Dark Modern / Light Modern token colours (dynamic, so they follow the appearance).
 @MainActor
 enum SyntaxColors {
-    static func color(for kind: TokenKind) -> NSColor { table[kind] ?? .textColor }
+    static func color(for kind: TokenKind) -> NSColor { ThemeStore.shared.tokenColor(kind) ?? table[kind] ?? .textColor }
 
     private static let table: [TokenKind: NSColor] = {
         let pairs: [TokenKind: (light: UInt32, dark: UInt32)] = [

@@ -17,6 +17,16 @@ struct EditorTheme {
     static func current() -> EditorTheme {
         var theme = standard
         theme.font = Preferences.editorFont()
+        // An extension's colour theme, where it says something; Ulna's colours fill the gaps.
+        let store = ThemeStore.shared
+        guard store.colorTheme != nil else { return theme }
+        theme.background = store.color("editor.background") ?? theme.background
+        theme.foreground = store.color("editor.foreground") ?? store.color("foreground") ?? theme.foreground
+        theme.lineNumber = store.color("editorLineNumber.foreground") ?? theme.lineNumber
+        theme.activeLineNumber = store.color("editorLineNumber.activeForeground") ?? theme.foreground
+        theme.currentLine = store.color("editor.lineHighlightBackground") ?? theme.currentLine
+        theme.selection = store.color("editor.selectionBackground") ?? theme.selection
+        theme.cursor = store.color("editorCursor.foreground") ?? theme.foreground
         return theme
     }
 

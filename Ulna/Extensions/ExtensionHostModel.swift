@@ -106,7 +106,7 @@ final class ExtensionHostModel {
             "editor.lineNumbers": .string(Preferences.lineNumbers ? "on" : "off"),
             "editor.formatOnSave": .bool(Preferences.formatOnSave),
             "terminal.integrated.fontSize": .number(Preferences.terminalFontSize),
-            "workbench.colorTheme": .string(dark ? "Default Dark Modern" : "Default Light Modern"),
+            "workbench.colorTheme": .string(ThemeStore.shared.selectedColorThemeLabel ?? (dark ? "Default Dark Modern" : "Default Light Modern")),
         ]
         if !Preferences.fontName.isEmpty { values["editor.fontFamily"] = .string(Preferences.fontName) }
         return values

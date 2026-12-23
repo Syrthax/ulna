@@ -47,12 +47,49 @@ private struct GeneralSettings: View {
                     }
                 }
             } footer: {
-                Text("Editor colours follow it: VS Code Light Modern or Dark Modern.")
+                Text("Editor colours follow it: VS Code Light Modern or Dark Modern. A colour theme below sets its own.")
             }
+            ThemeSettings()
             DiagnosticsSettings()
         }
         .formStyle(.grouped)
         .frame(height: 400)
+    }
+}
+
+/// Colour and file icon themes from installed extensions (One Dark Pro, Material Icon Theme…).
+private struct ThemeSettings: View {
+    @AppStorage(Key.colorTheme) private var colorTheme = ""
+    @AppStorage(Key.iconTheme) private var iconTheme = ""
+    private var store: ThemeStore { ThemeStore.shared }
+
+    var body: some View {
+        Section {
+            Picker("Colour theme", selection: $colorTheme) {
+                Text("Ulna (follows Appearance)").tag("")
+                ForEach(store.colorThemes) { theme in
+                    Text(theme.label).tag(theme.id)
+                }
+                if !colorTheme.isEmpty, !store.colorThemes.contains(where: { $0.id == colorTheme }) {
+                    Text("Missing (extension removed)").tag(colorTheme)
+                }
+            }
+            Picker("File icons", selection: $iconTheme) {
+                Text("Ulna").tag("")
+                ForEach(store.iconThemes) { theme in
+                    Text(theme.label).tag(theme.id)
+                }
+                if !iconTheme.isEmpty, !store.iconThemes.contains(where: { $0.id == iconTheme }) {
+                    Text("Missing (extension removed)").tag(iconTheme)
+                }
+            }
+        } header: {
+            Text("Themes")
+        } footer: {
+            Text(store.colorThemes.isEmpty && store.iconThemes.isEmpty
+                 ? "Install a theme from the Extensions sidebar (One Dark Pro, Dracula, Material Icon Theme…) to choose it here."
+                 : "Themes come from installed extensions. Command palette: Preferences: Color Theme… / File Icon Theme….")
+        }
     }
 }
 

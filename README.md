@@ -52,6 +52,7 @@ Supported today:
 - Commands (also in the command palette), messages with buttons, quick picks, input boxes, status bar items, output channels, diagnostics, document events, configuration, global and workspace state, formatting providers (palette: *Format Document (Extension Formatter)*), and completion and hover providers (merged into the editor's suggestions and hovers).
 - **Decorations** (`createTextEditorDecorationType`, `setDecorations`): backgrounds, borders, underlines, text colour, opacity, whole-line tints and text after a line, with theme colours resolved from the extension's contributed defaults. Error Lens, Code Spell Checker and GitLens-style annotations draw as in VS Code.
 - **Code actions** (merged into Quick Fix, ⌘.) and **code lenses** (drawn above their lines, clickable), with the original command arguments kept in the host.
+- **Colour and file icon themes** (`contributes.themes`, `contributes.iconThemes`): chosen in Settings → General or the command palette.
 - `vscode.languages.getDiagnostics` includes the problems from Ulna's own language servers, so extensions that build on them (Error Lens) see them.
 - **Compatibility layer**: ES-module extensions, bundled extensions (esbuild/webpack), and any `vscode.*` name Ulna doesn't implement becomes an inert stub that is logged once, so extensions load instead of crashing. Checked by activating Prettier, ESLint, GitLens, Vim, Tailwind CSS, Error Lens, Code Spell Checker, Live Server, Material Icon Theme and Claude Code.
 
@@ -62,7 +63,7 @@ The Microsoft Visual Studio Marketplace is not used: its terms limit it to Micro
 ## Limitations
 
 - Extension support is broad but not complete. Debug adapters, source control providers, notebooks, custom editors, the tasks API, the test API and the language-model/chat APIs are inert stubs, so extensions that depend on them load but those parts do nothing.
-- Themes, TextMate grammars and snippets contributed by extensions are not applied yet.
+- TextMate grammars and snippets contributed by extensions are not applied yet. Colour themes map onto Ulna's own token kinds, so a theme's finer distinctions (per-language scopes, italics) are not all shown, and font-glyph icon themes (Seti) fall back to Ulna's icons.
 - The debugger covers C, C++, Objective-C, Swift, Rust and Python; debug adapters contributed by extensions are not used yet, and programs can't read standard input while debugging.
 - Source Control has no diff view yet: clicking a changed file opens it.
 - Unsigned and not notarized.

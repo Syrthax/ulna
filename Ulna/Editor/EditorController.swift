@@ -76,6 +76,7 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     private var wrapApplied: Bool?
     private var scrollObserver: NSObjectProtocol?
     private var preferencesObserver: NSObjectProtocol?
+    private var themeObserver: NSObjectProtocol?
 
     /// Line index of the current text, rebuilt lazily after edits.
     var lineIndex: LineIndex {
@@ -197,6 +198,10 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
 
+        themeObserver = NotificationCenter.default.addObserver(forName: ThemeStore.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyColors() }
+        }
+
         textView.delegate = self
         textView.textContentStorage?.delegate = self
         applyWrapping()
@@ -234,6 +239,30 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
         ruler.updateThickness(lineCount: lineIndex.lineCount)
         highlighter?.invalidateAll()
         highlighter?.highlightVisible()
+    }
+
+    /// A colour theme was picked or removed: new editor colours, and syntax colours painted again.
+    func applyColors() {
+        var fresh = EditorTheme.current()
+        fresh.font = theme.font
+        theme = fresh
+        ruler.theme = fresh
+        textView.backgroundColor = fresh.background
+        scrollView.backgroundColor = fresh.background
+        textView.insertionPointColor = fresh.cursor
+        textView.selectedTextAttributes = [.backgroundColor: fresh.selection]
+        textView.typingAttributes[.foregroundColor] = fresh.foreground
+        // Attribute-only: never reaches undo or the dirty flag.
+        if let storage = textView.textStorage {
+            storage.beginEditing()
+            storage.addAttribute(.foregroundColor, value: fresh.foreground, range: NSRange(location: 0, length: storage.length))
+            storage.endEditing()
+        }
+        highlighter?.invalidateAll()
+        highlighter?.highlightVisible()
+        textView.needsDisplay = true
+        ruler.needsDisplay = true
+        overlay.needsDisplay = true
     }
 
     // MARK: - Text access
@@ -794,5 +823,6 @@ final class EditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTe
     isolated deinit {
         if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
         if let preferencesObserver { NotificationCenter.default.removeObserver(preferencesObserver) }
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 }

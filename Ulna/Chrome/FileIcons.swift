@@ -122,8 +122,28 @@ struct FileIconView: View {
     var size: CGFloat = 16
 
     var body: some View {
+        if let image = themed {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size * 0.95, height: size * 0.95)
+                .frame(width: size + 2, height: size)
+                .accessibilityHidden(true)
+        } else {
+            builtIn
+        }
+    }
+
+    /// From the extension icon theme picked in Settings, if any.
+    private var themed: NSImage? {
+        let store = ThemeStore.shared
+        _ = store.revision
+        return store.fileIcon(for: url)
+    }
+
+    private var builtIn: some View {
         let style = FileIcon.style(for: url)
-        Group {
+        return Group {
             switch style.glyph {
             case .symbol(let name):
                 Image(systemName: name)
@@ -209,7 +229,25 @@ struct FolderIconView: View {
     /// White on the selection pill, which is itself the accent colour.
     var isSelected = false
 
+    /// The folder's name, for icon themes with per-folder icons (src, tests, node_modules…).
+    var name: String?
+
     var body: some View {
+        let store = ThemeStore.shared
+        let _ = store.revision
+        if let image = store.folderIcon(named: name ?? "", expanded: isExpanded) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size * 0.95, height: size * 0.95)
+                .frame(width: size + 2, height: size)
+                .accessibilityHidden(true)
+        } else {
+            builtIn
+        }
+    }
+
+    private var builtIn: some View {
         Image(systemName: isExpanded ? "folder.fill" : "folder")
             .font(.system(size: size * 0.8, weight: .medium))
             .foregroundStyle(isSelected ? Color.white : Color.accentColor)

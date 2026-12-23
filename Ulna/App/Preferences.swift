@@ -7,6 +7,10 @@ import Observation
 enum Preferences {
     enum Key {
         static let appearance = "app.appearance"
+        /// `publisher.name/label` of an extension's colour theme; empty for Ulna's own colours.
+        static let colorTheme = "workbench.colorThemeID"
+        /// `publisher.name/id` of an extension's file icon theme; empty for Ulna's own icons.
+        static let iconTheme = "workbench.iconThemeID"
         static let fontName = "editor.fontName"
         static let fontSize = "editor.fontSize"
         static let tabSize = "editor.tabSize"
@@ -81,6 +85,8 @@ enum Preferences {
 
     static func register() { store.register(defaults: defaults) }
 
+    static var colorTheme: String { store.string(forKey: Key.colorTheme) ?? "" }
+    static var iconTheme: String { store.string(forKey: Key.iconTheme) ?? "" }
     static var appearance: Appearance { Appearance(rawValue: store.string(forKey: Key.appearance) ?? "") ?? .system }
     /// Empty means the system monospaced font (SF Mono).
     static var fontName: String { store.string(forKey: Key.fontName) ?? "" }
@@ -129,7 +135,12 @@ enum Preferences {
         }
     }
 
-    @MainActor static func applyAppearance() {
+    /// A colour theme sets the whole app's appearance to its own (a dark theme in a light window looks broken).
+    @MainActor static func applyAppearance(themeIsDark: Bool? = nil) {
+        if let dark = themeIsDark ?? ThemeStore.currentThemeIsDark {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            return
+        }
         switch appearance {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
@@ -150,6 +161,8 @@ final class PreferencesObserver {
 
     struct Snapshot: Equatable {
         var appearance = Preferences.appearance
+        var colorTheme = Preferences.colorTheme
+        var iconTheme = Preferences.iconTheme
         var fontName = Preferences.fontName
         var fontSize = Preferences.fontSize
         var tabSize = Preferences.tabSize

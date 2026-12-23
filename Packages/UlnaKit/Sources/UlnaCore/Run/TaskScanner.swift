@@ -119,7 +119,7 @@ public enum TaskScanner {
     }
 
     /// Removes `//` and `/* */` comments outside strings, and commas before `}` or `]`.
-    static func stripJSONC(_ text: String) -> String {
+    public static func stripJSONC(_ text: String) -> String {
         var output = ""
         var inString = false
         var escaped = false
