@@ -25,6 +25,9 @@ public enum ServerRegistry {
         /// Name of the executable the package puts in `node_modules/.bin`.
         var binary: String
         var megabytes: Int
+        /// A file under `node_modules` the server can't work without. Missing means a broken or incompatible
+        /// install, which is then installed again.
+        var requires: String?
     }
 
     struct Candidate {
@@ -66,8 +69,9 @@ public enum ServerRegistry {
         Candidate(id: "typescript-language-server", name: "TypeScript",
                   languages: ["typescript", "typescriptreact", "javascript", "javascriptreact"],
                   executable: "typescript-language-server", arguments: ["--stdio"],
-                  npm: NPM(installID: "typescript", packages: ["typescript-language-server", "typescript"],
-                           binary: "typescript-language-server", megabytes: 30)),
+                  // TypeScript 7 (the native port) has no tsserver.js, which typescript-language-server needs.
+                  npm: NPM(installID: "typescript", packages: ["typescript-language-server", "typescript@5"],
+                           binary: "typescript-language-server", megabytes: 30, requires: "typescript/lib/tsserver.js")),
         // VS Code's own language servers, published as `vscode-langservers-extracted`.
         Candidate(id: "vscode-json", name: "JSON", languages: ["json", "jsonc"],
                   executable: "vscode-json-language-server", arguments: ["--stdio"],
@@ -151,7 +155,9 @@ public enum ServerRegistry {
             if let managed, let npm = candidate.npm {
                 let bin = managed.root.appendingPathComponent("\(npm.installID)/node_modules/.bin/\(npm.binary)")
                 let script = bin.resolvingSymlinksInPath()
-                if FileManager.default.fileExists(atPath: script.path) {
+                let modules = managed.root.appendingPathComponent("\(npm.installID)/node_modules")
+                let complete = npm.requires.map { FileManager.default.fileExists(atPath: modules.appendingPathComponent($0).path) } ?? true
+                if complete, FileManager.default.fileExists(atPath: script.path) {
                     return ServerConfig(id: candidate.id, name: candidate.name, languages: languages,
                                         executable: managed.node, arguments: [script.path] + candidate.arguments)
                 }
